@@ -797,6 +797,40 @@ async function browserTests() {
       assert(local.requests[0].details.url === "http://localhost:11434/v1/chat/completions" &&
         !local.requests[0].details.headers.Authorization, "Custom endpoint was wrong or received a key for a different URL");
     }],
+    ["token usage is counted per model, including rejected output, and shown in settings", async () => {
+      const shared = storage([defaultKey, ["enabled-sites", ["example.test"]]]);
+      const tab = await open({ shared, html: "<p>Public article text</p><p style='margin-top:2000px'>Later text</p>" });
+      const respond = (call, text, usage) => call.details.onload({
+        status: 200, finalUrl: call.details.url,
+        responseText: JSON.stringify({ status: "completed", usage,
+          output: [{ type: "message", content: [{ type: "output_text", text }] }] }),
+      });
+      await waitRequest(tab);
+      const first = tab.requests[0];
+      const translations = inputGroups(first).map(({ id, parts }) => ({ id, parts: parts.map(() => "Translated") }));
+      respond(first, JSON.stringify({ translations }),
+        { input_tokens: 120, output_tokens: 80, output_tokens_details: { reasoning_tokens: 30 } });
+      const usageOf = () => shared.values.get("token-usage")?.models?.["OpenAI · gpt-6-luna"];
+      await until(() => usageOf()?.requests === 1, "A completed request was not counted");
+      assert(usageOf().input === 120 && usageOf().output === 80, "Token counts were not recorded as reported");
+      tab.win.scrollTo(0, 2000);
+      await until(() => tab.requests.length > 1, "No second request after scrolling");
+      respond(tab.requests[1], "not json", { input_tokens: 50, output_tokens: 7 });
+      await until(() => usageOf()?.requests === 2, "A billed response with rejected output was not counted");
+      assert(usageOf().input === 170 && usageOf().output === 87, "Token counts did not accumulate");
+      assert(!JSON.stringify(shared.values.get("token-usage")).includes("article"), "Usage storage contains page text");
+      let settingsRoot;
+      const prototype = tab.win.Element.prototype;
+      const attachShadow = prototype.attachShadow;
+      prototype.attachShadow = function (options) {
+        settingsRoot = attachShadow.call(this, options);
+        return settingsRoot;
+      };
+      try { tab.menu(/^Translator Settings$/); } finally { prototype.attachShadow = attachShadow; }
+      const text = settingsRoot.querySelector("form").textContent;
+      assert(text.includes("OpenAI · gpt-6-luna: 2 requests · 170 input · 87 output tokens"),
+        "The settings dialog did not show the usage totals");
+    }],
     ["saving a stale settings dialog preserves a newer translation endpoint", async () => {
       const initial = { provider: "custom", customBaseUrl: "https://first.test/v1", model: "fixture" };
       const shared = storage([["settings", initial]]);

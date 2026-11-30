@@ -112,6 +112,12 @@
       clearCache: "Clear all translation caches",
       cacheCleared: "Translation caches cleared.",
       cacheClearFailed: "Could not finish deleting the translation cache.",
+      usageHeading: "Token usage",
+      usageSince: date => `Counted in this browser since ${date}, as reported by each API. Output includes reasoning tokens.`,
+      usageNone: "No translation requests counted yet.",
+      usageLine: (model, requests, input, output) => `${model}: ${requests} requests · ${input} input · ${output} output tokens`,
+      resetUsage: "Reset usage",
+      usageResetDone: "Usage counter reset.",
       invalidPaths: "Use valid paths beginning with /, one per line (up to 100 per list).",
       privacyChanged: "Privacy settings changed in another tab. Reopen settings to edit them.",
       settingsChanged: "Translation settings changed in another tab. Reopen settings to edit them.",
@@ -187,6 +193,12 @@
       clearCache: "전체 번역 캐시 삭제",
       cacheCleared: "번역 캐시를 삭제했습니다.",
       cacheClearFailed: "번역 캐시를 모두 삭제하지 못했습니다.",
+      usageHeading: "토큰 사용량",
+      usageSince: date => `${date}부터 이 브라우저에서 센 값이며, 각 API가 알려준 수치입니다. 출력에는 추론 토큰이 포함됩니다.`,
+      usageNone: "아직 집계된 번역 요청이 없습니다.",
+      usageLine: (model, requests, input, output) => `${model}: 요청 ${requests}회 · 입력 ${input} · 출력 ${output} 토큰`,
+      resetUsage: "사용량 초기화",
+      usageResetDone: "사용량을 초기화했습니다.",
       invalidPaths: "/로 시작하는 올바른 경로를 한 줄에 하나씩 입력하세요. 목록마다 최대 100개입니다.",
       privacyChanged: "다른 탭에서 개인정보 보호 설정이 변경되었습니다. 설정을 다시 열어 변경하세요.",
       settingsChanged: "다른 탭에서 번역 설정이 변경되었습니다. 설정을 다시 열어 변경하세요.",
@@ -262,6 +274,12 @@
       clearCache: "翻訳キャッシュをすべて削除",
       cacheCleared: "翻訳キャッシュを削除しました。",
       cacheClearFailed: "翻訳キャッシュをすべて削除できませんでした。",
+      usageHeading: "トークン使用量",
+      usageSince: date => `${date}以降このブラウザーで集計した、各APIが報告した値です。出力には推論トークンを含みます。`,
+      usageNone: "集計された翻訳リクエストはまだありません。",
+      usageLine: (model, requests, input, output) => `${model}: リクエスト${requests}回 · 入力${input} · 出力${output}トークン`,
+      resetUsage: "使用量をリセット",
+      usageResetDone: "使用量をリセットしました。",
       invalidPaths: "/ で始まる有効なパスを1行に1つ入力してください。各リストは最大100件です。",
       privacyChanged: "別のタブでプライバシー設定が変更されました。設定を開き直してください。",
       settingsChanged: "別のタブで翻訳設定が変更されました。設定を開き直してください。",
@@ -337,6 +355,12 @@
       clearCache: "清除全部翻译缓存",
       cacheCleared: "已清除翻译缓存。",
       cacheClearFailed: "无法清除全部翻译缓存。",
+      usageHeading: "Token 用量",
+      usageSince: date => `自 ${date} 起在此浏览器中统计，数值来自各 API 的报告。输出包含推理 Token。`,
+      usageNone: "尚未统计到翻译请求。",
+      usageLine: (model, requests, input, output) => `${model}：请求 ${requests} 次 · 输入 ${input} · 输出 ${output} Token`,
+      resetUsage: "重置用量",
+      usageResetDone: "已重置用量。",
       invalidPaths: "请每行输入一个以 / 开头的有效路径，每个列表最多 100 条。",
       privacyChanged: "其他标签页已更改隐私设置。请重新打开设置后编辑。",
       settingsChanged: "其他标签页已更改翻译设置。请重新打开设置后编辑。",
@@ -412,6 +436,12 @@
       clearCache: "清除所有翻譯快取",
       cacheCleared: "已清除翻譯快取。",
       cacheClearFailed: "無法清除所有翻譯快取。",
+      usageHeading: "Token 用量",
+      usageSince: date => `自 ${date} 起在此瀏覽器中統計，數值來自各 API 的回報。輸出包含推理 Token。`,
+      usageNone: "尚未統計到翻譯請求。",
+      usageLine: (model, requests, input, output) => `${model}：請求 ${requests} 次 · 輸入 ${input} · 輸出 ${output} Token`,
+      resetUsage: "重設用量",
+      usageResetDone: "已重設用量。",
       invalidPaths: "請每行輸入一個以 / 開頭的有效路徑，每個清單最多 100 條。",
       privacyChanged: "其他分頁已變更隱私設定。請重新開啟設定後編輯。",
       settingsChanged: "其他分頁已變更翻譯設定。請重新開啟設定後編輯。",
@@ -470,6 +500,8 @@
   const SETTINGS = "settings";
   const ENABLED_SITES = "enabled-sites";
   const CACHE_POLICY = "translation-cache-policy";
+  const USAGE = "token-usage";
+  const USAGE_MODEL_LIMIT = 40;
   const EFFORT = ["low", "medium", "high"];
   const GPT_5_EFFORT = ["none", ...EFFORT, "xhigh"];
   const GPT_EXTENDED_EFFORT = [...EFFORT, "xhigh", "max"];
@@ -973,6 +1005,50 @@
     }
   }
 
+  // Token counts as reported by the provider. Field names differ by API; reasoning or
+  // thinking tokens are billed as output, so they count toward output here.
+  function responseUsage(data) {
+    const usage = data?.usage ?? data?.usageMetadata ?? data?.usage_metadata;
+    if (!usage || typeof usage !== "object") return null;
+    const count = (...values) => values.find(value => Number.isSafeInteger(value) && value >= 0);
+    const add = (...values) => values.reduce((sum, value) => sum + (count(value) ?? 0), 0);
+    const input = count(usage.input_tokens, usage.prompt_tokens, usage.promptTokenCount, usage.total_input_tokens);
+    const output = count(usage.output_tokens, usage.completion_tokens, usage.candidatesTokenCount, usage.total_output_tokens);
+    if (input === undefined && output === undefined) return null;
+    return {
+      input: (input ?? 0) + add(usage.cache_read_input_tokens, usage.cache_creation_input_tokens),
+      output: (output ?? 0) + add(usage.thoughtsTokenCount, usage.total_thought_tokens),
+    };
+  }
+
+  function readUsage() {
+    const raw = GM_getValue(USAGE);
+    const since = Number.isSafeInteger(raw?.since) && raw.since > 0 ? raw.since : Date.now();
+    const models = {};
+    for (const [name, row] of Object.entries(raw?.models ?? {}).slice(0, USAGE_MODEL_LIMIT)) {
+      const valid = ["requests", "input", "output"].every(field => Number.isSafeInteger(row?.[field]) && row[field] >= 0);
+      if (name.length <= 200 && valid) models[name] = { requests: row.requests, input: row.input, output: row.output };
+    }
+    return { since, models };
+  }
+
+  function recordUsage(config, data) {
+    try {
+      const counted = responseUsage(data);
+      if (!counted) return;
+      const usage = readUsage();
+      const name = `${PROVIDERS[config.provider]?.name ?? config.provider} · ${config.model}`;
+      const row = usage.models[name] ?? { requests: 0, input: 0, output: 0 };
+      if (!usage.models[name] && Object.keys(usage.models).length >= USAGE_MODEL_LIMIT) return;
+      usage.models[name] = {
+        requests: Math.min(row.requests + 1, Number.MAX_SAFE_INTEGER),
+        input: Math.min(row.input + counted.input, Number.MAX_SAFE_INTEGER),
+        output: Math.min(row.output + counted.output, Number.MAX_SAFE_INTEGER),
+      };
+      GM_setValue(USAGE, usage);
+    } catch {}
+  }
+
   function decodeTranslations(text, groups) {
     const results = new Map();
     if (typeof text !== "string" || !text.trim()) return results;
@@ -1111,6 +1187,8 @@
       timeout: 50000,
     });
     const result = request.result.then(data => {
+      // Count every completed response: the provider bills it even if the output is rejected.
+      recordUsage(config, data);
       try {
         return decodeTranslations(responseText(config.provider, data), groups);
       } catch {
@@ -2686,7 +2764,38 @@
     actions.className = "actions submit";
     const save = actionButton(ui.save, null, "submit");
     actions.append(actionButton(ui.cancel, () => panel.close()), save);
-    form.append(keyStatus, keyActions, modelStatus, shortcuts, notice, status, actions);
+    const usagePanel = document.createElement("details");
+    const usageTitle = document.createElement("summary");
+    usageTitle.textContent = ui.usageHeading;
+    const usageLines = document.createElement("div");
+    const usageStatus = document.createElement("p");
+    usageStatus.setAttribute("role", "status");
+    const renderUsage = () => {
+      const { since, models: counted } = readUsage();
+      const number = new Intl.NumberFormat(uiLocale);
+      const rows = Object.entries(counted).sort((a, b) => b[1].output - a[1].output);
+      usageLines.replaceChildren(...(rows.length ? rows : [[null]]).map(([name, row]) => {
+        const line = document.createElement("p");
+        line.textContent = name === null ? ui.usageNone
+          : ui.usageLine(name, number.format(row.requests), number.format(row.input), number.format(row.output));
+        return line;
+      }));
+      const sinceHint = document.createElement("p");
+      sinceHint.className = "hint";
+      sinceHint.textContent = ui.usageSince(new Date(since).toLocaleDateString(uiLocale));
+      usageLines.append(sinceHint);
+    };
+    renderUsage();
+    usagePanel.addEventListener("toggle", () => { if (usagePanel.open) renderUsage(); });
+    usagePanel.append(usageTitle, usageLines, actionButton(ui.resetUsage, () => {
+      try {
+        GM_setValue(USAGE, { since: Date.now(), models: {} });
+        usageStatus.textContent = ui.usageResetDone;
+      } catch {}
+      renderUsage();
+    }), usageStatus);
+
+    form.append(keyStatus, keyActions, modelStatus, shortcuts, notice, usagePanel, status, actions);
     form.addEventListener("submit", event => {
       event.preventDefault();
       if (!event.isTrusted || lookup) return;
