@@ -113,9 +113,10 @@
       cacheCleared: "Translation caches cleared.",
       cacheClearFailed: "Could not finish deleting the translation cache.",
       usageHeading: "Token usage",
+      usageOther: "Other models",
       usageSince: date => `Counted in this browser since ${date}, as reported by each API. Output includes reasoning tokens.`,
       usageNone: "No translation requests counted yet.",
-      usageLine: (model, requests, input, output) => `${model}: ${requests} requests · ${input} input · ${output} output tokens`,
+      usageLine: (model, requests, input, output) => `${model}: ${requests} ${requests === "1" ? "request" : "requests"} · ${input} input · ${output} output tokens`,
       resetUsage: "Reset usage",
       usageResetDone: "Usage counter reset.",
       invalidPaths: "Use valid paths beginning with /, one per line (up to 100 per list).",
@@ -194,6 +195,7 @@
       cacheCleared: "번역 캐시를 삭제했습니다.",
       cacheClearFailed: "번역 캐시를 모두 삭제하지 못했습니다.",
       usageHeading: "토큰 사용량",
+      usageOther: "기타 모델",
       usageSince: date => `${date}부터 이 브라우저에서 센 값이며, 각 API가 알려준 수치입니다. 출력에는 추론 토큰이 포함됩니다.`,
       usageNone: "아직 집계된 번역 요청이 없습니다.",
       usageLine: (model, requests, input, output) => `${model}: 요청 ${requests}회 · 입력 ${input} · 출력 ${output} 토큰`,
@@ -275,6 +277,7 @@
       cacheCleared: "翻訳キャッシュを削除しました。",
       cacheClearFailed: "翻訳キャッシュをすべて削除できませんでした。",
       usageHeading: "トークン使用量",
+      usageOther: "その他のモデル",
       usageSince: date => `${date}以降このブラウザーで集計した、各APIが報告した値です。出力には推論トークンを含みます。`,
       usageNone: "集計された翻訳リクエストはまだありません。",
       usageLine: (model, requests, input, output) => `${model}: リクエスト${requests}回 · 入力${input} · 出力${output}トークン`,
@@ -356,6 +359,7 @@
       cacheCleared: "已清除翻译缓存。",
       cacheClearFailed: "无法清除全部翻译缓存。",
       usageHeading: "Token 用量",
+      usageOther: "其他模型",
       usageSince: date => `自 ${date} 起在此浏览器中统计，数值来自各 API 的报告。输出包含推理 Token。`,
       usageNone: "尚未统计到翻译请求。",
       usageLine: (model, requests, input, output) => `${model}：请求 ${requests} 次 · 输入 ${input} · 输出 ${output} Token`,
@@ -437,6 +441,7 @@
       cacheCleared: "已清除翻譯快取。",
       cacheClearFailed: "無法清除所有翻譯快取。",
       usageHeading: "Token 用量",
+      usageOther: "其他模型",
       usageSince: date => `自 ${date} 起在此瀏覽器中統計，數值來自各 API 的回報。輸出包含推理 Token。`,
       usageNone: "尚未統計到翻譯請求。",
       usageLine: (model, requests, input, output) => `${model}：請求 ${requests} 次 · 輸入 ${input} · 輸出 ${output} Token`,
@@ -1007,7 +1012,7 @@
 
   // Token counts as reported by the provider. Field names differ by API; reasoning or
   // thinking tokens are billed as output, so they count toward output here.
-  function responseUsage(data) {
+  function responseUsage(provider, data) {
     const usage = data?.usage ?? data?.usageMetadata ?? data?.usage_metadata;
     if (!usage || typeof usage !== "object") return null;
     const count = (...values) => values.find(value => Number.isSafeInteger(value) && value >= 0);
@@ -1015,38 +1020,79 @@
     const input = count(usage.input_tokens, usage.prompt_tokens, usage.promptTokenCount, usage.total_input_tokens);
     const output = count(usage.output_tokens, usage.completion_tokens, usage.candidatesTokenCount, usage.total_output_tokens);
     if (input === undefined && output === undefined) return null;
-    return {
-      input: (input ?? 0) + add(usage.cache_read_input_tokens, usage.cache_creation_input_tokens),
-      output: (output ?? 0) + add(usage.thoughtsTokenCount, usage.total_thought_tokens),
-    };
+    // Chat Completions already includes cache hits in prompt_tokens.
+    const extraInput = provider === "anthropic" ? add(usage.cache_read_input_tokens, usage.cache_creation_input_tokens) : 0;
+    const thoughts = provider === "gemini" ? count(usage.thoughtsTokenCount, usage.total_thought_tokens) : 0;
+    return { input: (input ?? 0) + extraInput, output: (output ?? 0) + (thoughts ?? 0) };
+  }
+
+  function randomId() {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  function addUsage(models, name, counts) {
+    const row = models[name] ??= { requests: 0, input: 0, output: 0 };
+    for (const field of ["requests", "input", "output"]) {
+      row[field] = Math.min(Number.MAX_SAFE_INTEGER, row[field] + counts[field]);
+    }
+  }
+
+  function groupOtherModels(models) {
+    const names = Object.keys(models).filter(Boolean);
+    if (names.length <= USAGE_MODEL_LIMIT) return;
+    // A consistent order keeps a model's counts together across all writers.
+    for (const name of names.sort().slice(USAGE_MODEL_LIMIT)) {
+      addUsage(models, "", models[name]);
+      delete models[name];
+    }
+  }
+
+  function usagePrefix(period) {
+    return `${USAGE}:${period?.generation ?? "initial"}:`;
   }
 
   function readUsage() {
-    const raw = GM_getValue(USAGE);
-    const since = Number.isSafeInteger(raw?.since) && raw.since > 0 ? raw.since : Date.now();
-    const models = {};
-    for (const [name, row] of Object.entries(raw?.models ?? {}).slice(0, USAGE_MODEL_LIMIT)) {
-      const valid = ["requests", "input", "output"].every(field => Number.isSafeInteger(row?.[field]) && row[field] >= 0);
-      if (name.length <= 200 && valid) models[name] = { requests: row.requests, input: row.input, output: row.output };
+    const period = GM_getValue(USAGE);
+    const prefix = usagePrefix(period);
+    const models = Object.create(null);
+    let since = Date.now();
+    function collect(value) {
+      if (Number.isSafeInteger(value?.since) && value.since > 0) since = Math.min(since, value.since);
+      for (const [name, row] of Object.entries(value?.models ?? {})) {
+        if (name.length <= 200 && ["requests", "input", "output"].every(field =>
+          Number.isSafeInteger(row?.[field]) && row[field] >= 0)) addUsage(models, name, row);
+      }
+      groupOtherModels(models);
+    }
+    collect(period); // Includes totals saved by the original single-counter format.
+    for (const key of GM_listValues()) {
+      if (key.startsWith(prefix)) collect(GM_getValue(key));
     }
     return { since, models };
   }
 
+  let usageWriter;
   function recordUsage(config, data) {
     try {
-      const counted = responseUsage(data);
+      const counted = responseUsage(config.provider, data);
       if (!counted) return;
-      const usage = readUsage();
-      const name = `${PROVIDERS[config.provider]?.name ?? config.provider} · ${config.model}`;
-      const row = usage.models[name] ?? { requests: 0, input: 0, output: 0 };
-      if (!usage.models[name] && Object.keys(usage.models).length >= USAGE_MODEL_LIMIT) return;
-      usage.models[name] = {
-        requests: Math.min(row.requests + 1, Number.MAX_SAFE_INTEGER),
-        input: Math.min(row.input + counted.input, Number.MAX_SAFE_INTEGER),
-        output: Math.min(row.output + counted.output, Number.MAX_SAFE_INTEGER),
-      };
-      GM_setValue(USAGE, usage);
+      // Each script instance owns its key, including on pages from different origins.
+      usageWriter ??= randomId();
+      const key = usagePrefix(GM_getValue(USAGE)) + usageWriter;
+      const saved = GM_getValue(key) ?? { since: Date.now(), models: {} };
+      const name = `${PROVIDERS[config.provider].name} · ${config.model}`;
+      addUsage(saved.models, name, { requests: 1, ...counted });
+      groupOtherModels(saved.models);
+      GM_setValue(key, saved);
     } catch {}
+  }
+
+  function resetUsage() {
+    const previousKeys = GM_listValues().filter(key => key.startsWith(USAGE + ":"));
+    // A late write to an old key cannot bring back counts from before the reset.
+    GM_setValue(USAGE, { since: Date.now(), generation: randomId() });
+    for (const key of previousKeys) GM_deleteValue(key);
   }
 
   function decodeTranslations(text, groups) {
@@ -1870,9 +1916,7 @@
   }
 
   function resetCachePolicy(persistent) {
-    const bytes = crypto.getRandomValues(new Uint8Array(16));
-    const generation = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
-    GM_setValue(CACHE_POLICY, { persistent, generation });
+    GM_setValue(CACHE_POLICY, { persistent, generation: randomId() });
     updateCachePolicy();
     return maintainTranslationCache(Date.now(), true);
   }
@@ -2777,7 +2821,7 @@
       usageLines.replaceChildren(...(rows.length ? rows : [[null]]).map(([name, row]) => {
         const line = document.createElement("p");
         line.textContent = name === null ? ui.usageNone
-          : ui.usageLine(name, number.format(row.requests), number.format(row.input), number.format(row.output));
+          : ui.usageLine(name || ui.usageOther, number.format(row.requests), number.format(row.input), number.format(row.output));
         return line;
       }));
       const sinceHint = document.createElement("p");
@@ -2785,11 +2829,10 @@
       sinceHint.textContent = ui.usageSince(new Date(since).toLocaleDateString(uiLocale));
       usageLines.append(sinceHint);
     };
-    renderUsage();
     usagePanel.addEventListener("toggle", () => { if (usagePanel.open) renderUsage(); });
     usagePanel.append(usageTitle, usageLines, actionButton(ui.resetUsage, () => {
       try {
-        GM_setValue(USAGE, { since: Date.now(), models: {} });
+        resetUsage();
         usageStatus.textContent = ui.usageResetDone;
       } catch {}
       renderUsage();
