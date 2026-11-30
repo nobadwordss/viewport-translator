@@ -1,12 +1,17 @@
 # Viewport Translator
 
+**Read Reddit and other foreign-language sites in your own language, translated in place by the LLM you choose.**
+
 [한국어](#한국어)
 
-Translate text in place as you scroll. Viewport Translator uses the LLM API you configure and starts with translation disabled on every site. It handles common page elements and has dedicated rules for Reddit, 4chan, Bilibili, Linux.do, Phoronix, Arch Linux and Amazon.co.jp. On Phoronix it translates headlines, summaries, review listings and article text as they enter the viewport.
+As you scroll, the text that comes into view is replaced with a translation. An LLM reads each paragraph in context, so slang, sarcasm and formatting survive. Translation is off on every site until you turn it on.
 
-The Arch Linux homepage and its subdomains share a rule for the Arch navigation bar. The homepage translates news, and package detail pages translate descriptions while preserving package names and versions. ArchWiki translates article text, the table of contents and notices. Commands, package references and manual page names keep their original spelling. Enable translation separately on [Arch Linux](https://archlinux.org/) and [ArchWiki](https://wiki.archlinux.org/).
+- **Only what you see.** Text is sent as it enters the viewport, so you pay for what you read, not whole pages.
+- **Your model, your key.** OpenAI, Anthropic, Gemini, xAI, DeepSeek, or any OpenAI-compatible endpoint, including local models.
+- **Private by default.** Off everywhere until enabled per site. Login, payment and message pages are skipped, and URLs and cookies are never sent.
+- **Desktop and mobile.** Works in Firefox, Chromium browsers, Firefox for Android and Safari on iPhone and iPad.
 
-On Amazon Japan, enable translation to read homepage and sale cards, search result titles, product descriptions and public reviews. Price fields and product identifiers keep their original values. Account, order, address, cart and checkout pages are excluded. [Amazon.co.jp](https://www.amazon.co.jp/)
+On Greasy Fork the script is listed as **Visible Text Translator**.
 
 ## Install and use
 
@@ -14,11 +19,26 @@ On Amazon Japan, enable translation to read homepage and sale cards, search resu
 2. Open **Translator Settings** from Tampermonkey's menu. Choose a target language, provider and model. Use **Set API Key…** when your provider requires a key. Enter it in the browser prompt, which displays the input as you type.
 3. Check **Enable auto-translate on this site** and save. Use **Alt+Shift+T** to turn site translation on or off and **Alt+T** to switch between original and translated text. Showing the original stops new requests and cancels work in progress until you switch back.
 
-Firefox users can also use the current version of [Violentmonkey](https://addons.mozilla.org/en-US/firefox/addon/violentmonkey/). This requires Firefox's privileged content-script networking. On Chromium, use Tampermonkey.
+Firefox users can also use the current version of [Violentmonkey](https://addons.mozilla.org/en-US/firefox/addon/violentmonkey/). This requires Firefox's privileged content-script networking. On Chromium, use Tampermonkey. On mobile, use Tampermonkey with [Firefox for Android](https://addons.mozilla.org/android/addon/tampermonkey/) or [Safari on iPhone and iPad](https://www.tampermonkey.net/index.php?browser=safari&locale=en), and open settings, site translation and the original/translated switch from its menu.
 
 The interface follows your browser's language preferences, with English as the fallback. Settings also offer English, Korean, Japanese, Simplified Chinese and Traditional Chinese. The target language is a separate setting.
 
-Use Tampermonkey with [Firefox for Android](https://addons.mozilla.org/android/addon/tampermonkey/) or [Safari on iPhone and iPad](https://www.tampermonkey.net/index.php?browser=safari&locale=en). On mobile, use its menu to open settings, turn translation on or off, and switch between original and translated text.
+## What does it cost?
+
+You use your own API key, so your provider bills you directly and the script adds nothing on top. Only on-screen text is sent, in requests of at most about 2,800 characters, and text already translated in the tab is reused instead of sent again. The default OpenAI model, `gpt-6-luna`, is OpenAI's low-cost tier.
+
+To see what your own reading uses, open **Translator Settings → Token usage**. It counts requests and input and output tokens per model, as reported by the API.
+
+## Sites with dedicated rules
+
+Translation works on most sites. These sites have tuned rules:
+
+- **Reddit:** posts and comments. Posts marked NSFW are skipped.
+- **Phoronix:** headlines, summaries, review listings and article text.
+- **[Arch Linux](https://archlinux.org/) and [ArchWiki](https://wiki.archlinux.org/):** news, package descriptions, wiki articles, the table of contents and notices. Commands, package names, versions and manual page names keep their original spelling. Enable each site separately.
+- **[Amazon.co.jp](https://www.amazon.co.jp/):** homepage and sale cards, search result titles, product descriptions and public reviews. Prices and product identifiers keep their original values. Account, order, address, cart and checkout pages are excluded.
+- **Bilibili** and **Linux.do**
+- **4chan:** known worksafe boards only.
 
 ## Privacy controls
 
@@ -45,19 +65,43 @@ Report bugs through [GitHub Issues](https://github.com/nobadwordss/viewport-tran
 
 ## 한국어
 
-Viewport Translator는 스크롤하면서 화면에 들어온 텍스트를 웹페이지에서 바로 번역합니다. 일반 웹페이지에 적용할 수 있고, Reddit·4chan·Bilibili·Linux.do·Phoronix·Arch Linux·Amazon.co.jp에는 전용 규칙을 사용합니다. Phoronix에서는 화면에 들어온 기사 제목과 요약, 리뷰 목록, 기사 본문을 번역합니다. 처음에는 모든 사이트에서 번역이 꺼져 있습니다.
+**Reddit 같은 외국어 사이트를, 내가 고른 LLM으로 그 자리에서 번역해 읽습니다.**
 
-Arch Linux 홈페이지와 하위 도메인은 상단 공통 메뉴에 같은 번역 규칙을 사용합니다. 홈페이지에서는 뉴스를, 패키지 상세 페이지에서는 설명을 번역하며 패키지 이름과 버전은 원문으로 유지합니다. ArchWiki에서는 문서 본문과 목차, 팁·주의 상자를 번역하고 명령어와 패키지·매뉴얼 페이지 이름은 그대로 표시합니다. [Arch Linux](https://archlinux.org/)와 [ArchWiki](https://wiki.archlinux.org/)에서 각각 번역을 켜면 됩니다.
+스크롤해서 화면에 들어온 텍스트를 번역문으로 바꿉니다. LLM이 문단 단위로 문맥을 읽기 때문에 은어, 비꼬는 말투, 서식이 살아 있습니다. 처음에는 모든 사이트에서 번역이 꺼져 있습니다.
 
-일본 아마존에서 번역을 켜면 홈·세일 카드, 검색 결과의 상품명, 상품 설명과 공개 리뷰를 번역합니다. 가격과 상품 식별번호는 원문으로 유지하며 계정·주문·주소·장바구니·결제 페이지는 번역 대상에서 제외합니다. [Amazon.co.jp](https://www.amazon.co.jp/)
+- **보이는 만큼만.** 화면에 들어온 텍스트만 보내므로 페이지 전체가 아니라 읽은 만큼만 비용이 듭니다.
+- **내 모델, 내 키.** OpenAI, Anthropic, Gemini, xAI, DeepSeek와 로컬 모델을 포함한 OpenAI 호환 API를 쓸 수 있습니다.
+- **기본은 비공개.** 사이트별로 직접 켜기 전에는 동작하지 않습니다. 로그인·결제·메시지 화면은 건너뛰고, 주소와 쿠키는 보내지 않습니다.
+- **PC와 모바일.** Firefox, Chromium 계열 브라우저, Android용 Firefox, iPhone·iPad의 Safari에서 동작합니다.
+
+Greasy Fork에는 **화면 텍스트 번역기(Visible Text Translator)**라는 이름으로 올라가 있습니다.
+
+### 설치와 사용
 
 1. 최신 [Tampermonkey](https://www.tampermonkey.net/)를 설치한 뒤 [Greasy Fork에서 유저스크립트를 설치](https://greasyfork.org/ko/scripts/606658-visible-text-translator)합니다.
 2. Tampermonkey 메뉴에서 **화면 번역 설정**을 열고 번역 언어, 제공자, 모델을 선택합니다. 키가 필요한 제공자는 **API 키 설정…**을 눌러 브라우저 대화상자에 입력합니다. 입력하는 키는 대화상자에 표시됩니다.
 3. **이 사이트에서 자동 번역 켜기**를 선택하고 저장합니다. **Alt+Shift+T**로 사이트 번역을 켜거나 끄고, **Alt+T**로 원문과 번역문을 전환합니다. 원문 보기 중에는 새 요청을 보내지 않고 진행 중이던 번역을 취소합니다.
 
-Firefox에서는 권한이 있는 콘텐츠 스크립트로 요청을 보낼 수 있는 최신 [Violentmonkey](https://addons.mozilla.org/ko/firefox/addon/violentmonkey/)도 사용할 수 있습니다. Chromium 계열에서는 Tampermonkey를 사용하세요.
+Firefox에서는 권한이 있는 콘텐츠 스크립트로 요청을 보낼 수 있는 최신 [Violentmonkey](https://addons.mozilla.org/ko/firefox/addon/violentmonkey/)도 사용할 수 있습니다. Chromium 계열에서는 Tampermonkey를 사용하세요. 모바일에서는 [Android용 Firefox](https://addons.mozilla.org/android/addon/tampermonkey/) 또는 [iPhone·iPad용 Safari](https://www.tampermonkey.net/index.php?browser=safari&locale=en)의 Tampermonkey 메뉴에서 설정, 사이트 번역, 원문·번역문 전환을 이용합니다.
 
-설정 화면의 언어는 브라우저 설정을 따르며, 지원하지 않는 언어는 영어로 표시합니다. 설정에서 영어, 한국어, 일본어, 중국어 간체·번체 중 하나를 직접 고를 수도 있습니다. 모바일에서는 [Android용 Firefox](https://addons.mozilla.org/android/addon/tampermonkey/) 또는 [iPhone·iPad용 Safari](https://www.tampermonkey.net/index.php?browser=safari&locale=en)의 Tampermonkey 메뉴에서 설정, 사이트 번역, 원문·번역문 전환을 이용합니다.
+설정 화면의 언어는 브라우저 설정을 따르며, 지원하지 않는 언어는 영어로 표시합니다. 설정에서 영어, 한국어, 일본어, 중국어 간체·번체 중 하나를 직접 고를 수도 있습니다. 번역 언어는 따로 설정합니다.
+
+### 비용은 얼마나 드나요?
+
+내 API 키를 쓰므로 요금은 제공자가 직접 청구하며, 이 스크립트가 따로 붙이는 비용은 없습니다. 화면에 보이는 텍스트만 한 번에 최대 약 2,800자씩 보내고, 같은 탭에서 이미 번역한 텍스트는 다시 보내지 않고 재사용합니다. OpenAI의 기본 모델인 `gpt-6-luna`는 OpenAI의 저가형 등급입니다.
+
+실제로 얼마나 쓰는지는 **화면 번역 설정 → 토큰 사용량**에서 볼 수 있습니다. 모델별로 요청 수와 입력·출력 토큰을 API가 알려준 값 그대로 셉니다.
+
+### 전용 규칙이 있는 사이트
+
+대부분의 사이트에서 번역할 수 있으며, 아래 사이트는 따로 다듬은 규칙을 씁니다.
+
+- **Reddit:** 게시물과 댓글. NSFW로 표시된 게시물은 건너뜁니다.
+- **Phoronix:** 기사 제목과 요약, 리뷰 목록, 기사 본문.
+- **[Arch Linux](https://archlinux.org/)와 [ArchWiki](https://wiki.archlinux.org/):** 뉴스, 패키지 설명, 위키 본문과 목차, 팁·주의 상자. 명령어와 패키지 이름, 버전, 매뉴얼 페이지 이름은 원문으로 유지합니다. 각 사이트에서 따로 켭니다.
+- **[Amazon.co.jp](https://www.amazon.co.jp/):** 홈·세일 카드, 검색 결과의 상품명, 상품 설명과 공개 리뷰. 가격과 상품 식별번호는 원문으로 유지하며 계정·주문·주소·장바구니·결제 페이지는 제외합니다.
+- **Bilibili**와 **Linux.do**
+- **4chan:** 알려진 worksafe 게시판만.
 
 ### 개인정보 보호 설정
 
