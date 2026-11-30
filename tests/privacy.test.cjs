@@ -828,15 +828,25 @@ async function browserTests() {
       settingsRoot.querySelector("form").requestSubmit();
       const saved = shared.values.get("settings");
       assert(saved.model === "gpt-7-luna", "The new generation was not saved");
-      assert(saved.modelOptions.effort.includes("none") && saved.modelOptions.initial === "none",
-        "The new Luna did not inherit Luna's effort levels");
+      assert(saved.modelOptions.effort.length === 0 && saved.effort === "default",
+        "An unconfirmed effort was saved for the inferred model");
       assert(saved.modelOptions.speeds.length === 0, "An unconfirmed speed tier was offered for an inferred model");
       tab.menu(/^Enable on/);
       const isTranslation = call => call.details.url === "https://api.openai.com/v1/responses";
       await until(() => tab.requests.some(isTranslation), "No translation request with the new generation");
       const body = JSON.parse(tab.requests.find(isTranslation).details.data);
-      assert(body.model === "gpt-7-luna" && body.service_tier === "default" && body.reasoning?.effort === "none",
+      assert(body.model === "gpt-7-luna" && body.service_tier === "default" && !Object.hasOwn(body, "reasoning"),
         "The translation request did not use the new generation with standard speed");
+    }],
+    ["previously inferred OpenAI options use API defaults after an update", async () => {
+      const model = "gpt-7-luna-2027-02-01";
+      const settings = { provider: "openai", model, effort: "none", speed: "fast",
+        modelOptions: { provider: "openai", model, effort: ["none"], initial: "none", speeds: ["fast"] } };
+      const tab = await open({ shared: storage([defaultKey, ["settings", settings], ["enabled-sites", ["example.test"]]]) });
+      await waitRequest(tab);
+      const body = JSON.parse(tab.requests[0].details.data);
+      assert(body.model === model && !Object.hasOwn(body, "reasoning") && body.service_tier === "default",
+        "Saved options for an inferred snapshot leaked into the request");
     }],
     ["saving a stale settings dialog preserves a newer translation endpoint", async () => {
       const initial = { provider: "custom", customBaseUrl: "https://first.test/v1", model: "fixture" };

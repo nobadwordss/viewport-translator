@@ -767,8 +767,6 @@
     return Object.hasOwn(models, model) ? models[model] : undefined;
   }
 
-  // OpenAI names its tiers gpt-<major>[.<minor>]-<tier>. A newer generation of a listed tier
-  // inherits that tier's effort levels, so it can be selected before this list is updated.
   const OPENAI_TIER_MODEL = /^gpt-(\d{1,3})(?:\.(\d{1,3}))?-(astra|sol|terra|luna)$/;
 
   function openAiGeneration(id) {
@@ -776,17 +774,15 @@
     return match ? { tier: match[3], version: Number(match[1]) * 1000 + Number(match[2] ?? 0) } : undefined;
   }
 
-  function newerOpenAiGeneration(id) {
+  function isNewerOpenAiGeneration(id) {
     const candidate = openAiGeneration(id);
-    if (!candidate) return undefined;
-    let newest;
-    for (const [known, options] of Object.entries(PROVIDERS.openai.models)) {
+    if (!candidate) return false;
+    let newest = -1;
+    for (const known of Object.keys(PROVIDERS.openai.models)) {
       const generation = openAiGeneration(known);
-      if (generation?.tier === candidate.tier && (!newest || generation.version > newest.version)) {
-        newest = { version: generation.version, options };
-      }
+      if (generation?.tier === candidate.tier) newest = Math.max(newest, generation.version);
     }
-    return newest && candidate.version > newest.version ? newest.options : undefined;
+    return newest >= 0 && candidate.version > newest;
   }
 
   function supportedValues(values, allowed) {
@@ -794,6 +790,11 @@
   }
 
   function normalizeModelOptions(provider, model, options) {
+    // Also discard capability guesses saved by an earlier catalog refresh.
+    if (provider === "openai" && !documentedModel(provider, model) &&
+      !documentedModel(provider, model.replace(/-\d{4}-\d{2}-\d{2}$/, ""))) {
+      options = EMPTY_MODEL_OPTIONS;
+    }
     const effort = supportedValues(options.effort, API_EFFORTS[provider]);
     const speeds = supportedValues(options.speeds, API_SPEEDS[provider]);
     const initial = effort.includes(options.initial) ? options.initial : effort[0] ?? "default";
@@ -1199,9 +1200,9 @@
             break;
           }
           const base = id.replace(/-\d{4}-\d{2}-\d{2}$/, "");
-          // Speed tiers stay off for inferred models until their availability is documented here.
-          const family = documentedModel(provider, base) ?? newerOpenAiGeneration(base);
+          const family = documentedModel(provider, base);
           if (family) add(id, { effort: family.effort, initial: family.initial }, undefined, family.deprecated);
+          else if (isNewerOpenAiGeneration(base)) add(id, EMPTY_MODEL_OPTIONS);
           break;
         }
         case "anthropic": {
