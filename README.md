@@ -4,11 +4,11 @@
 
 [한국어](#한국어)
 
-As you scroll, the text that comes into view is replaced with a translation. An LLM reads each paragraph in context, so slang, sarcasm and formatting survive. Translation is off on every site until you turn it on.
+As you scroll, the text that comes into view is replaced with a translation. The model reads neighboring pieces of a paragraph together, including words inside links and emphasis. Translation is off on every site until you turn it on.
 
-- **Only what you see.** Text is sent as it enters the viewport, so you pay for what you read, not whole pages.
+- **As you scroll.** When part of a text segment comes into view, the script sends the segment for translation. It can include words just outside the viewport.
 - **Your model, your key.** OpenAI, Anthropic, Gemini, xAI, DeepSeek, or any OpenAI-compatible endpoint, including local models.
-- **Private by default.** Off everywhere until enabled per site. Login, payment and message pages are skipped, and URLs and cookies are never sent.
+- **Private by default.** Off everywhere until enabled per site. The script skips recognized login, payment and message pages. Requests omit cookies and page-address metadata. A URL written in the selected text can reach the provider.
 - **Desktop and mobile.** Works in Firefox, Chromium browsers, Firefox for Android and Safari on iPhone and iPad.
 
 On Greasy Fork the script is listed as **Visible Text Translator**.
@@ -25,9 +25,9 @@ The interface follows your browser's language preferences, with English as the f
 
 ## What does it cost?
 
-You use your own API key, so your provider bills you directly and the script adds nothing on top. Only on-screen text is sent, in requests of at most about 2,800 characters, and text already translated in the tab is reused instead of sent again. The default OpenAI model, `gpt-6-luna`, is OpenAI's low-cost tier.
+Your provider sets the price, and the script adds no fee. Each request includes up to 2,800 characters of selected source text, plus translation instructions and JSON formatting. The tab can reuse cached translations when the text and its context match. The default OpenAI model is `gpt-6-luna`, a low-cost option.
 
-To see what your own reading uses, open **Translator Settings → Token usage**. It counts requests and input and output tokens per model, as reported by the API.
+To see what your own reading uses, open **Translator Settings → Token usage**. It counts completed translation responses that report token usage, including ones whose translation could not be applied. The panel combines counts across tabs, shows up to 40 models individually and groups the rest under **Other models**. Each page that records usage keeps its own counters in userscript storage until you choose **Reset usage**.
 
 ## Sites with dedicated rules
 
@@ -51,6 +51,7 @@ Translation works on most sites. These sites have tuned rules:
 ## Providers and transmission
 
 - Built-in providers are OpenAI, Anthropic, Gemini, xAI and DeepSeek. For OpenAI-compatible services, choose **Custom**, enter the API base URL (for example `https://openrouter.ai/api/v1` or `http://localhost:11434/v1`), and use **Refresh Models** or enter a model ID. Remote endpoints require HTTPS. Plain HTTP is limited to `localhost`, `127.0.0.1` and `[::1]`. A custom API key is optional and is sent only to its configured base URL. If you installed v0.4.0 and used a custom key, enter it again after updating.
+- For OpenAI, **Refresh Models** can discover newer Astra, Sol, Terra and Luna model IDs and their dated snapshots. Newly discovered generations use the API’s default reasoning settings until their options are known.
 - A translation request contains selected visible text segments, translation instructions and model parameters. A segment can include nearby text outside the viewport. Page URLs, browsing history, input values and site credentials are never added as request fields or headers. Tampermonkey's background requests and Violentmonkey's privileged Firefox requests both omit cookies and block redirects. Model-catalog requests contain no page text. OpenAI, Gemini and xAI requests retain `store: false`. Your chosen provider's billing and retention policies apply. [Tampermonkey request behavior](https://www.tampermonkey.net/documentation.php?q=GM_xmlhttpRequest) · [Firefox privileged request behavior](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Content_scripts#xhr_and_fetch)
 - After an HTTP 429, the current page waits until the provider’s `Retry-After` deadline before retrying that translation endpoint, including across in-page navigation. A missing or invalid header uses a 15-second wait. [HTTP Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
 - API keys are stored by the userscript manager. The browser prompt keeps key entry out of the page DOM. Translation requires a browser and manager combination that can block redirects. The broad site match supports per-site opt-in, and the broad connection permission is used for custom endpoints.
@@ -67,11 +68,11 @@ Report bugs through [GitHub Issues](https://github.com/nobadwordss/viewport-tran
 
 **Reddit 같은 외국어 사이트를, 내가 고른 LLM으로 그 자리에서 번역해 읽습니다.**
 
-스크롤해서 화면에 들어온 텍스트를 번역문으로 바꿉니다. LLM이 문단 단위로 문맥을 읽기 때문에 은어, 비꼬는 말투, 서식이 살아 있습니다. 처음에는 모든 사이트에서 번역이 꺼져 있습니다.
+스크롤해서 화면에 들어온 텍스트를 번역문으로 바꿉니다. LLM은 링크나 강조 표시 안의 단어도 같은 문단의 인접한 텍스트와 함께 읽습니다. 처음에는 모든 사이트에서 번역이 꺼져 있습니다.
 
-- **보이는 만큼만.** 화면에 들어온 텍스트만 보내므로 페이지 전체가 아니라 읽은 만큼만 비용이 듭니다.
+- **스크롤에 맞춰 번역합니다.** 텍스트 조각의 일부가 화면에 들어오면 해당 조각을 번역하므로 화면 밖의 인접한 단어도 함께 전송될 수 있습니다.
 - **내 모델, 내 키.** OpenAI, Anthropic, Gemini, xAI, DeepSeek와 로컬 모델을 포함한 OpenAI 호환 API를 쓸 수 있습니다.
-- **기본은 비공개.** 사이트별로 직접 켜기 전에는 동작하지 않습니다. 로그인·결제·메시지 화면은 건너뛰고, 주소와 쿠키는 보내지 않습니다.
+- **기본은 비공개.** 사이트별로 직접 켜기 전에는 동작하지 않습니다. 감지한 로그인·결제·메시지 화면은 건너뜁니다. 요청에는 쿠키와 페이지 주소를 별도로 첨부하지 않습니다. 번역할 본문에 적힌 URL은 제공자에게 전송될 수 있습니다.
 - **PC와 모바일.** Firefox, Chromium 계열 브라우저, Android용 Firefox, iPhone·iPad의 Safari에서 동작합니다.
 
 Greasy Fork에는 **화면 텍스트 번역기(Visible Text Translator)**라는 이름으로 올라가 있습니다.
@@ -88,9 +89,9 @@ Firefox에서는 권한이 있는 콘텐츠 스크립트로 요청을 보낼 수
 
 ### 비용은 얼마나 드나요?
 
-내 API 키를 쓰므로 요금은 제공자가 직접 청구하며, 이 스크립트가 따로 붙이는 비용은 없습니다. 화면에 보이는 텍스트만 한 번에 최대 약 2,800자씩 보내고, 같은 탭에서 이미 번역한 텍스트는 다시 보내지 않고 재사용합니다. OpenAI의 기본 모델인 `gpt-6-luna`는 OpenAI의 저가형 등급입니다.
+요금은 제공자가 정하며 스크립트의 추가 요금은 없습니다. 요청 한 건에는 선택된 원문 최대 2,800자와 번역 지시문, JSON 형식 정보가 함께 들어갑니다. 원문과 문맥이 일치하면 같은 탭에 캐시된 번역을 재사용할 수 있습니다. OpenAI의 기본 모델은 저가형인 `gpt-6-luna`입니다.
 
-실제로 얼마나 쓰는지는 **화면 번역 설정 → 토큰 사용량**에서 볼 수 있습니다. 모델별로 요청 수와 입력·출력 토큰을 API가 알려준 값 그대로 셉니다.
+실제로 얼마나 쓰는지는 **화면 번역 설정 → 토큰 사용량**에서 볼 수 있습니다. API가 토큰 사용량을 알려준 번역 응답의 요청 수와 입력·출력 토큰을 셉니다. 번역문을 페이지에 적용하지 못한 응답도 포함합니다. 여러 탭의 사용량을 합산해 최대 40개 모델을 개별 표시하고, 나머지는 **기타 모델**에 합산합니다. 사용량을 기록한 페이지마다 유저스크립트 저장소에 카운터가 생기며, **사용량 초기화**로 한꺼번에 지울 수 있습니다.
 
 ### 전용 규칙이 있는 사이트
 
@@ -114,6 +115,7 @@ Firefox에서는 권한이 있는 콘텐츠 스크립트로 요청을 보낼 수
 ### API 제공자와 전송 데이터
 
 - OpenAI, Anthropic, Gemini, xAI, DeepSeek를 기본 지원합니다. OpenAI 호환 API를 사용하려면 **Custom**을 선택하고 Base URL과 모델 ID를 입력합니다. **모델 목록 새로고침**으로 모델을 조회할 수도 있습니다. 원격 API에는 HTTPS가 필요하며, HTTP는 `localhost`, `127.0.0.1`, `[::1]`에서만 사용할 수 있습니다. 커스텀 키는 선택 사항이며 입력한 Base URL에만 전송됩니다. v0.4.0에서 커스텀 API 키를 사용했다면 업데이트 후 다시 입력합니다.
+- OpenAI의 **모델 목록 새로고침**은 Astra·Sol·Terra·Luna 계열의 새 세대와 날짜가 붙은 스냅샷을 인식합니다. 새 세대의 지원 옵션이 확인될 때까지 API의 기본 추론 설정을 사용합니다.
 - 번역 요청에는 화면에 들어온 텍스트 구간과 번역 지시문, 모델 설정이 포함됩니다. 한 구간에 화면 밖의 인접 텍스트가 포함될 수 있습니다. 페이지 URL, 방문 기록, 입력값, 사이트 인증 정보는 별도 요청 필드나 헤더로 추가하지 않습니다. Tampermonkey의 백그라운드 요청과 Firefox에서 Violentmonkey로 보내는 요청 모두 쿠키를 제외하고 리디렉션을 차단합니다. 모델 목록을 조회할 때는 페이지 텍스트를 포함하지 않습니다. OpenAI, Gemini, xAI 요청은 `store: false`를 유지하며 요금과 데이터 보관 정책은 제공자에 따라 달라집니다. [Tampermonkey 요청 동작](https://www.tampermonkey.net/documentation.php?q=GM_xmlhttpRequest) · [Firefox의 권한 있는 요청](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Content_scripts#xhr_and_fetch)
 - HTTP 429를 받으면 현재 페이지는 제공자가 `Retry-After`에 지정한 시각까지 해당 번역 API에 재요청을 보류합니다. 페이지 안에서 다른 경로로 이동해도 대기 시간이 유지되며, 헤더가 없거나 유효하지 않으면 15초를 기다립니다. [HTTP Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
 - API 키는 유저스크립트 관리자에 저장되며 키 입력은 페이지 바깥의 브라우저 대화상자에서 처리합니다. 리디렉션을 차단할 수 있는 브라우저와 관리자 조합에서 번역 요청을 보냅니다. 넓은 사이트 권한은 사이트별 허용을 지원하며, 외부 호스트 연결 권한은 사용자가 설정한 커스텀 API에 사용합니다.
