@@ -767,6 +767,28 @@
     return Object.hasOwn(models, model) ? models[model] : undefined;
   }
 
+  // OpenAI names its tiers gpt-<major>[.<minor>]-<tier>. A newer generation of a listed tier
+  // inherits that tier's effort levels, so it can be selected before this list is updated.
+  const OPENAI_TIER_MODEL = /^gpt-(\d{1,3})(?:\.(\d{1,3}))?-(astra|sol|terra|luna)$/;
+
+  function openAiGeneration(id) {
+    const match = OPENAI_TIER_MODEL.exec(id);
+    return match ? { tier: match[3], version: Number(match[1]) * 1000 + Number(match[2] ?? 0) } : undefined;
+  }
+
+  function newerOpenAiGeneration(id) {
+    const candidate = openAiGeneration(id);
+    if (!candidate) return undefined;
+    let newest;
+    for (const [known, options] of Object.entries(PROVIDERS.openai.models)) {
+      const generation = openAiGeneration(known);
+      if (generation?.tier === candidate.tier && (!newest || generation.version > newest.version)) {
+        newest = { version: generation.version, options };
+      }
+    }
+    return newest && candidate.version > newest.version ? newest.options : undefined;
+  }
+
   function supportedValues(values, allowed) {
     return Array.isArray(values) ? allowed.filter(value => values.includes(value)) : [];
   }
@@ -1177,7 +1199,8 @@
             break;
           }
           const base = id.replace(/-\d{4}-\d{2}-\d{2}$/, "");
-          const family = documentedModel(provider, base);
+          // Speed tiers stay off for inferred models until their availability is documented here.
+          const family = documentedModel(provider, base) ?? newerOpenAiGeneration(base);
           if (family) add(id, { effort: family.effort, initial: family.initial }, undefined, family.deprecated);
           break;
         }
