@@ -797,6 +797,57 @@ async function browserTests() {
       assert(local.requests[0].details.url === "http://localhost:11434/v1/chat/completions" &&
         !local.requests[0].details.headers.Authorization, "Custom endpoint was wrong or received a key for a different URL");
     }],
+    ["newer OpenAI generations from the model list can be selected and used", async () => {
+      const shared = storage();
+      const tab = await open({ shared });
+      let settingsRoot;
+      const prototype = tab.win.Element.prototype;
+      const attachShadow = prototype.attachShadow;
+      prototype.attachShadow = function (options) {
+        settingsRoot = attachShadow.call(this, options);
+        return settingsRoot;
+      };
+      try { tab.menu(/^Translator Settings$/); } finally { prototype.attachShadow = attachShadow; }
+      const isCatalog = call => call.details.url === "https://api.openai.com/v1/models";
+      await until(() => tab.requests.some(isCatalog), "The settings dialog did not load the model list");
+      const catalog = tab.requests.find(isCatalog);
+      const listed = ["gpt-6-luna", "gpt-7-luna", "gpt-7-luna-2027-02-01", "gpt-6.3-sol", "gpt-5.9-luna",
+        "gpt-7-luna-mini", "gpt-image-3"];
+      catalog.details.onload({ status: 200, finalUrl: catalog.details.url,
+        responseText: JSON.stringify({ data: listed.map(id => ({ id })) }) });
+      const selects = () => Array.from(settingsRoot.querySelectorAll("select"));
+      const values = select => Array.from(select.options, option => option.value);
+      const modelSelect = () => selects().find(select => values(select).includes("gpt-6-luna"));
+      await until(() => values(modelSelect()).includes("gpt-7-luna"), "A newer Luna generation was not offered");
+      assert(["gpt-7-luna-2027-02-01", "gpt-6.3-sol"].every(id => values(modelSelect()).includes(id)),
+        "A newer dated snapshot or Sol generation was not offered");
+      assert(!["gpt-5.9-luna", "gpt-7-luna-mini", "gpt-image-3"].some(id => values(modelSelect()).includes(id)),
+        "An older or unrelated model was offered");
+      // The dialog ignores synthetic change events, so pick the model without one and save.
+      modelSelect().value = "gpt-7-luna";
+      settingsRoot.querySelector("form").requestSubmit();
+      const saved = shared.values.get("settings");
+      assert(saved.model === "gpt-7-luna", "The new generation was not saved");
+      assert(saved.modelOptions.effort.length === 0 && saved.effort === "default",
+        "An unconfirmed effort was saved for the inferred model");
+      assert(saved.modelOptions.speeds.length === 0, "An unconfirmed speed tier was offered for an inferred model");
+      tab.menu(/^Enable on/);
+      const isTranslation = call => call.details.url === "https://api.openai.com/v1/responses";
+      await until(() => tab.requests.some(isTranslation), "No translation request with the new generation");
+      const body = JSON.parse(tab.requests.find(isTranslation).details.data);
+      assert(body.model === "gpt-7-luna" && body.service_tier === "default" && !Object.hasOwn(body, "reasoning"),
+        "The translation request did not use the new generation with standard speed");
+    }],
+    ["previously inferred OpenAI options use API defaults after an update", async () => {
+      const model = "gpt-7-luna-2027-02-01";
+      const settings = { provider: "openai", model, effort: "none", speed: "fast",
+        modelOptions: { provider: "openai", model, effort: ["none"], initial: "none", speeds: ["fast"] } };
+      const tab = await open({ shared: storage([defaultKey, ["settings", settings], ["enabled-sites", ["example.test"]]]) });
+      await waitRequest(tab);
+      const body = JSON.parse(tab.requests[0].details.data);
+      assert(body.model === model && !Object.hasOwn(body, "reasoning") && body.service_tier === "default",
+        "Saved options for an inferred snapshot leaked into the request");
+    }],
     ["saving a stale settings dialog preserves a newer translation endpoint", async () => {
       const initial = { provider: "custom", customBaseUrl: "https://first.test/v1", model: "fixture" };
       const shared = storage([["settings", initial]]);
