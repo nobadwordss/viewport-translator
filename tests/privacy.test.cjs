@@ -151,20 +151,34 @@ async function browserTests() {
     assert(tab.requests.length === 0, message);
   };
   const inputGroups = call => JSON.parse(JSON.parse(call.details.data).input);
-  const complete = (call, translate = () => "Translated text") => {
+  const complete = (call, translate = () => "Translated text", usage) => {
     const translations = inputGroups(call).map(({ id, parts }) =>
       ({ id, parts: parts.map(translate) }));
     call.details.onload({
       status: 200,
       finalUrl: call.details.url,
       responseText: JSON.stringify({
-        status: "completed", output: [{ type: "message", content: [{
+        status: "completed", usage, output: [{ type: "message", content: [{
           type: "output_text", text: JSON.stringify({ translations }),
         }] }],
       }),
     });
   };
   const waitRequest = tab => until(() => tab.requests.length > 0, "No request for eligible content");
+
+  function openUsagePanel(tab) {
+    let root;
+    const prototype = tab.win.Element.prototype;
+    const attachShadow = prototype.attachShadow;
+    prototype.attachShadow = function (options) {
+      root = attachShadow.call(this, options);
+      return root;
+    };
+    try { tab.menu(/^Translator Settings$/); } finally { prototype.attachShadow = attachShadow; }
+    const panel = Array.from(root.querySelectorAll("details")).find(el => el.querySelector("summary").textContent === "Token usage");
+    panel.open = true;
+    return panel;
+  }
 
   // Freeze only the fixture window after its first request. The test runner keeps real time.
   function freezeTime(win) {
@@ -997,6 +1011,93 @@ async function browserTests() {
         clock.advance(1);
         await until(() => tab.requests.length === 2, "Retry did not follow its expected wait");
       }
+    }],
+    ["token usage is counted per model, including rejected output, and shown in settings", async () => {
+      const shared = storage([defaultKey, ["enabled-sites", ["example.test"]]]);
+      const tab = await open({ shared, html: "<p>Public article text</p><p style='margin-top:2000px'>Later text</p>" });
+      const respond = (call, text, usage) => call.details.onload({
+        status: 200, finalUrl: call.details.url,
+        responseText: JSON.stringify({ status: "completed", usage,
+          output: [{ type: "message", content: [{ type: "output_text", text }] }] }),
+      });
+      await waitRequest(tab);
+      const first = tab.requests[0];
+      const translations = inputGroups(first).map(({ id, parts }) => ({ id, parts: parts.map(() => "Translated") }));
+      respond(first, JSON.stringify({ translations }),
+        { input_tokens: 120, output_tokens: 80, output_tokens_details: { reasoning_tokens: 30 } });
+      await until(() => tab.doc.querySelector("p").textContent === "Translated", "First translation did not complete");
+      tab.win.scrollTo(0, 2000);
+      await until(() => tab.requests.length > 1, "No second request after scrolling");
+      respond(tab.requests[1], "not json", { input_tokens: 50, output_tokens: 7 });
+      await sleep(0);
+      const records = Array.from(shared.values).filter(([name]) => name.startsWith("token-usage:"));
+      assert(records.length === 1 && !JSON.stringify(records).includes("article"), "Usage storage includes page text or duplicate records");
+      const panel = openUsagePanel(tab);
+      await until(() => panel.textContent.includes("OpenAI · gpt-6-luna: 2 requests · 170 input · 87 output tokens"),
+        "The settings dialog did not count the accepted and rejected responses exactly once");
+    }],
+    ["usage counts cached and thinking tokens according to the endpoint", async () => {
+      for (const [provider, usage, expected] of [
+        ["custom", { prompt_tokens: 214, completion_tokens: 217, cache_read_input_tokens: 128 }, "214 input · 217 output"],
+        ["anthropic", { input_tokens: 12, cache_read_input_tokens: 128, cache_creation_input_tokens: 60, output_tokens: 5 }, "200 input · 5 output"],
+        ["gemini", { total_input_tokens: 11, total_output_tokens: 90, total_thought_tokens: 245 }, "11 input · 335 output"],
+      ]) {
+        const settings = provider === "custom" ? { provider, customBaseUrl: "https://llm.test/v1", model: "fixture" } : { provider };
+        const shared = storage([["settings", settings], ["enabled-sites", ["example.test"]], ["api-key:" + provider, "fixture-api-key"]]);
+        const tab = await open({ shared });
+        await waitRequest(tab);
+        const call = tab.requests[0];
+        const text = JSON.stringify({ translations: [{ id: 0, parts: ["Translated"] }] });
+        const data = {
+          custom: { choices: [{ message: { content: text }, finish_reason: "stop" }] },
+          anthropic: { stop_reason: "end_turn", content: [{ type: "text", text }] },
+          gemini: { status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text }] }] },
+        }[provider];
+        call.details.onload({ status: 200, finalUrl: call.details.url, responseText: JSON.stringify({ ...data, usage }) });
+        await until(() => tab.doc.querySelector("p").textContent === "Translated", "Missing translation from " + provider);
+        const panel = openUsagePanel(tab);
+        await until(() => panel.textContent.includes(expected), "Incorrect token totals for " + provider);
+      }
+    }],
+    ["independent tab storage snapshots retain both responses and legacy usage", async () => {
+      const name = "OpenAI · gpt-6-luna";
+      const entries = [defaultKey, ["enabled-sites", ["example.test", "other.test"]],
+        ["token-usage", { since: 1000, models: { [name]: { requests: 1, input: 10, output: 5 } } }]];
+      // Managers can deliver other tabs' writes after both responses have been recorded.
+      const first = await open({ shared: storage(structuredClone(entries)) });
+      const second = await open({ host: "other.test", shared: storage(structuredClone(entries)) });
+      await Promise.all([waitRequest(first), waitRequest(second)]);
+      complete(first.requests[0], () => "First translation", { input_tokens: 120, output_tokens: 80 });
+      complete(second.requests[0], () => "Second translation", { input_tokens: 50, output_tokens: 7 });
+      await until(() => first.doc.querySelector("p").textContent === "First translation" &&
+        second.doc.querySelector("p").textContent === "Second translation", "Tabs did not finish");
+      const merged = storage([...first.shared.values, ...second.shared.values]);
+      const reader = await open({ shared: merged });
+      const panel = openUsagePanel(reader);
+      await until(() => panel.textContent.includes(name + ": 3 requests · 180 input · 92 output tokens"),
+        "A concurrent response or the existing totals were lost");
+    }],
+    ["model overflow retains every token and reset ignores old-period writers", async () => {
+      const models = Object.fromEntries(Array.from({ length: 40 }, (_, index) =>
+        ["Custom · model-" + index, { requests: 1, input: 2, output: 3 }]));
+      const shared = storage([defaultKey, ["enabled-sites", ["example.test"]], ["token-usage", { since: 1000, models }]]);
+      const tab = await open({ shared });
+      await waitRequest(tab);
+      complete(tab.requests[0], () => "Counted", { input_tokens: 100, output_tokens: 80 });
+      await until(() => tab.doc.querySelector("p").textContent === "Counted", "Missing translation for the 41st model");
+      const before = openUsagePanel(tab);
+      await until(() => before.textContent.includes("Other models: 1 request · 100 input · 80 output tokens"),
+        "Overflow usage was lost");
+      assert(before.querySelectorAll("div > p:not(.hint)").length === 41, "Wrong number of individual models and overflow rows");
+      shared.write("token-usage", { generation: "b".repeat(32), since: Date.now() });
+      const fresh = await open({ shared });
+      await waitRequest(fresh);
+      complete(fresh.requests[0], () => "After reset", { input_tokens: 12, output_tokens: 7 });
+      await until(() => fresh.doc.querySelector("p").textContent === "After reset", "No translation after reset");
+      const after = openUsagePanel(fresh);
+      await until(() => after.textContent.includes("OpenAI · gpt-6-luna: 1 request · 12 input · 7 output tokens"),
+        "New usage missing after reset");
+      assert(!after.textContent.includes("Other models") && !after.textContent.includes("Custom ·"), "Old counters reappeared");
     }],
     ["incognito, undetectable private state, and obsolete redirect transport", async () => {
       for (const options of [{ incognito: true }, { incognito: null }, { managerVersion: "4.9" }]) {
