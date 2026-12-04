@@ -5,7 +5,7 @@
 // @name:zh-CN 可见文本翻译器
 // @name:zh-TW 可見文字翻譯器
 // @namespace https://github.com/nobadwordss/viewport-translator
-// @version 0.6.5
+// @version 0.6.6
 // @description Translate visible web text in place with your selected LLM API. Opt in per site. Includes rules for Reddit, 4chan, Bilibili, Linux.do, Phoronix, Arch Linux, ArchWiki and Amazon.co.jp.
 // @description:ko 선택한 LLM API로 화면의 텍스트를 제자리에서 번역합니다. 사이트별로 직접 켜서 사용하며 Reddit, 4chan, Bilibili, Linux.do, Phoronix, Arch Linux, ArchWiki, Amazon.co.jp 전용 규칙을 지원합니다.
 // @description:ja 選択したLLM APIで表示中のテキストをその場で翻訳します。サイトごとに有効化でき、Reddit・4chan・Bilibili・Linux.do・Phoronix・Arch Linux・ArchWiki・Amazon.co.jpの専用ルールにも対応。
@@ -48,6 +48,8 @@
     en: {
       menuToggleSite: (site, on) => `${on ? "Disable" : "Enable"} on ${site}`,
       menuToggleOriginal: orig => orig ? "Show Translated Text" : "Show Original Text",
+      menuTranslateOnce: "Translate Current View Once",
+      toastTranslateOnce: "Translating the current view once. Auto-translate settings are unchanged.",
       menuSettings: "Translator Settings",
       title: "Visible Text Translator Settings",
       uiLanguage: "UI language",
@@ -65,8 +67,8 @@
       refreshModels: "Refresh Models",
       cancel: "Cancel",
       save: "Save",
-      shortcutsHint: "Shortcuts: Alt+T toggles original/translated text · Alt+Shift+T toggles this site.",
-      notice: "On enabled sites, text that enters the viewport (including nearby text in the same segment) is sent to the selected API. Settings apply to all enabled sites.",
+      shortcutsHint: "Shortcuts: Alt+Y translates the current view once · Alt+T toggles original/translated text · Alt+Shift+T toggles auto-translate.",
+      notice: "Auto-translate sends text entering the viewport (including nearby text in the same segment) to the selected API. Manual translation sends the current view without enabling auto-translate. Provider and language settings apply to both modes on all sites.",
       speedStandard: "Standard",
       speedDefaultNone: "Default (no speed tier option)",
       speedFast: "Fast (extra fee)",
@@ -130,6 +132,8 @@
     ko: {
       menuToggleSite: (site, on) => `${site} 자동 번역 ${on ? "끄기" : "켜기"}`,
       menuToggleOriginal: orig => orig ? "번역문 보기" : "원문 보기",
+      menuTranslateOnce: "현재 화면 한 번 번역",
+      toastTranslateOnce: "현재 화면을 한 번 번역합니다. 자동 번역 설정은 바뀌지 않습니다.",
       menuSettings: "화면 번역 설정",
       title: "화면 텍스트 번역 설정",
       uiLanguage: "UI 언어",
@@ -147,8 +151,8 @@
       refreshModels: "모델 목록 새로고침",
       cancel: "취소",
       save: "저장",
-      shortcutsHint: "단축키: Alt+T 원문/번역문 토글 · Alt+Shift+T 현재 사이트 켜기/끄기",
-      notice: "번역을 켠 사이트에서 화면에 들어온 텍스트와 같은 구간의 인접 텍스트가 선택한 API로 전송됩니다. 설정은 번역을 켠 모든 사이트에 적용됩니다.",
+      shortcutsHint: "단축키: Alt+Y 현재 화면 한 번 번역 · Alt+T 원문/번역문 토글 · Alt+Shift+T 자동 번역 켜기/끄기",
+      notice: "자동 번역은 화면에 들어온 텍스트와 같은 구간의 인접 텍스트를 선택한 API로 전송합니다. 수동 번역은 자동 번역을 켜지 않고 현재 화면을 전송합니다. 제공자·번역 언어 설정은 모든 사이트의 두 방식에 공통으로 적용됩니다.",
       speedStandard: "표준",
       speedDefaultNone: "기본 (별도 속도 옵션 없음)",
       speedFast: "Fast (추가 요금)",
@@ -212,6 +216,8 @@
     ja: {
       menuToggleSite: (site, on) => `${site} の自動翻訳を${on ? "オフ" : "オン"}`,
       menuToggleOriginal: orig => orig ? "翻訳を表示" : "原文を表示",
+      menuTranslateOnce: "現在の画面を一度だけ翻訳",
+      toastTranslateOnce: "現在の画面を一度だけ翻訳します。自動翻訳の設定は変更されません。",
       menuSettings: "表示テキスト翻訳の設定",
       title: "表示テキスト翻訳の設定",
       uiLanguage: "UI言語",
@@ -229,8 +235,8 @@
       refreshModels: "モデル一覧を更新",
       cancel: "キャンセル",
       save: "保存",
-      shortcutsHint: "ショートカット: Alt+T 原文/翻訳切替 · Alt+Shift+T このサイトのオン/オフ",
-      notice: "有効にしたサイトでは、画面に入ったテキストと同じ区間の前後のテキストが選択したAPIに送信されます。設定は有効にした全サイトに適用されます。",
+      shortcutsHint: "ショートカット: Alt+Y 現在の画面を一度だけ翻訳 · Alt+T 原文/翻訳切替 · Alt+Shift+T 自動翻訳のオン/オフ",
+      notice: "自動翻訳では、画面に入ったテキストと同じ区間の前後のテキストが選択したAPIに送信されます。手動翻訳は自動翻訳を有効にせず現在の画面を送信します。プロバイダーと言語の設定は全サイトの両モードに適用されます。",
       speedStandard: "標準",
       speedDefaultNone: "既定（速度オプションなし）",
       speedFast: "Fast (追加料金)",
@@ -294,6 +300,8 @@
     "zh-Hans": {
       menuToggleSite: (site, on) => `${on ? "关闭" : "开启"} ${site} 自动翻译`,
       menuToggleOriginal: orig => orig ? "显示译文" : "显示原文",
+      menuTranslateOnce: "翻译当前画面一次",
+      toastTranslateOnce: "正在翻译当前画面。自动翻译设置保持不变。",
       menuSettings: "可见文本翻译设置",
       title: "可见文本翻译设置",
       uiLanguage: "界面语言",
@@ -311,8 +319,8 @@
       refreshModels: "刷新模型列表",
       cancel: "取消",
       save: "保存",
-      shortcutsHint: "快捷键：Alt+T 切换原文/译文 · Alt+Shift+T 开关当前网站",
-      notice: "在已启用的网站上，进入屏幕的文本及同一片段中的相邻文本会发送至所选 API。设置适用于所有已启用的网站。",
+      shortcutsHint: "快捷键：Alt+Y 翻译当前画面一次 · Alt+T 切换原文/译文 · Alt+Shift+T 开关自动翻译",
+      notice: "自动翻译会将进入屏幕的文本及同一片段中的相邻文本发送至所选 API。手动翻译仅发送当前画面，不会开启自动翻译。提供商和语言设置适用于所有网站的两种模式。",
       speedStandard: "标准",
       speedDefaultNone: "默认（无速度档位）",
       speedFast: "Fast (额外费用)",
@@ -376,6 +384,8 @@
     "zh-Hant": {
       menuToggleSite: (site, on) => `${on ? "關閉" : "開啟"} ${site} 自動翻譯`,
       menuToggleOriginal: orig => orig ? "顯示譯文" : "顯示原文",
+      menuTranslateOnce: "翻譯目前畫面一次",
+      toastTranslateOnce: "正在翻譯目前畫面。自動翻譯設定保持不變。",
       menuSettings: "可見文字翻譯設定",
       title: "可見文字翻譯設定",
       uiLanguage: "介面語言",
@@ -393,8 +403,8 @@
       refreshModels: "重新整理模型清單",
       cancel: "取消",
       save: "儲存",
-      shortcutsHint: "快速鍵：Alt+T 切換原文/譯文 · Alt+Shift+T 開關目前網站",
-      notice: "在已啟用的網站上，進入畫面的文字及同一片段中的相鄰文字會傳送至所選 API。設定適用於所有已啟用的網站。",
+      shortcutsHint: "快速鍵：Alt+Y 翻譯目前畫面一次 · Alt+T 切換原文/譯文 · Alt+Shift+T 開關自動翻譯",
+      notice: "自動翻譯會將進入畫面的文字及同一片段中的相鄰文字傳送至所選 API。手動翻譯僅傳送目前畫面，不會開啟自動翻譯。提供者與語言設定適用於所有網站的兩種模式。",
       speedStandard: "標準",
       speedDefaultNone: "預設（無速度選項）",
       speedFast: "Fast (額外費用)",
@@ -1531,6 +1541,8 @@
   let active;
   let dialog;
   let showingOriginal = false;
+  // Page-local consent, limited to the text parts explicitly selected by a manual action.
+  let manualSelection = null;
   const cooldowns = new Map();
   let blocked = false;
   let lastStatus = "";
@@ -1720,6 +1732,7 @@
     const enabled = policy.enabled && !policy.siteBlocked;
     add(ui.menuToggleSite(SITE_LABEL, enabled) + (touchInput.matches ? "" : " (Alt+Shift+T)"),
       enabled ? disableCurrentSite : enableCurrentSite);
+    add(ui.menuTranslateOnce + (touchInput.matches ? "" : " (Alt+Y)"), translateCurrentView);
     add(ui.menuToggleOriginal(showingOriginal) + (touchInput.matches ? "" : " (Alt+T)"), toggleOriginalView);
     add(ui.menuSettings, openSettings);
     menusRegistered = true;
@@ -1747,8 +1760,8 @@
   function setSiteEnabled(enable) {
     const { enabled, allow, deny, siteBlocked } = readSitePolicy();
     if (enable && (siteBlocked || !routeAllowed({ allow, deny, siteBlocked }) || !documentAllowed())) return false;
+    if (!enable) stopTranslation();
     if (enabled !== enable) {
-      if (!enable) stopTranslation();
       GM_setValue(SITE_POLICY, { enabled: enable, allow, deny });
     }
     refreshPage();
@@ -1785,9 +1798,51 @@
     if (setSiteEnabled(true)) showToast(ui.toastSiteEnabled(SITE_LABEL));
   }
 
+  function translateCurrentView() {
+    if (dialog || pageSuspended || document.hidden) return;
+    refreshPage();
+    const policy = readSitePolicy();
+    if (!routeAllowed(policy) || !documentAllowed()) {
+      showToast(ui.privacyBlocked, true);
+      return;
+    }
+    if (!transport) {
+      showToast(ui.transportUnavailable, true);
+      return;
+    }
+    if (!providerReady()) {
+      showToast(ui.toastSiteNeedsSetup, true);
+      openSettings();
+      return;
+    }
+    showingOriginal = false;
+    blocked = false;
+    if (!policy.enabled) manualSelection ??= new WeakMap();
+    if (!refreshPage()) return;
+    if (!policy.enabled) {
+      // Scan synchronously: IntersectionObserver may not have delivered its first entries yet.
+      // Capture every visible part, not just the first API batch. Later scrolls and DOM additions
+      // cannot grant consent to new text; another manual action is required.
+      for (const group of collect(true)) {
+        for (const { node, state, part } of group.refs) {
+          let selected = manualSelection.get(node);
+          if (selected?.original !== state.original) {
+            selected = { original: state.original, parts: new Set() };
+            manualSelection.set(node, selected);
+          }
+          selected.parts.add(state.parts.indexOf(part));
+          part.failures = 0;
+        }
+      }
+    }
+    schedule(0);
+    registerMenus();
+    showToast(ui.toastTranslateOnce);
+  }
+
   function toggleOriginalView() {
     const policy = readSitePolicy();
-    if (!policy.enabled) {
+    if (!policy.enabled && !manualSelection) {
       showToast(ui.toastEnableFirst(SITE_LABEL));
       return;
     }
@@ -2119,7 +2174,10 @@
     }
     modified.clear();
     states = new WeakMap();
-    if (clearMemory) cache.clear();
+    if (clearMemory) {
+      cache.clear();
+      manualSelection = null;
+    }
   }
 
   function updateSettings() {
@@ -2135,7 +2193,7 @@
   }
 
   function translationAllowed(policy = readSitePolicy()) {
-    return policy.enabled && !pageSuspended && !showingOriginal && !dialog && !document.hidden &&
+    return (policy.enabled || manualSelection !== null) && !pageSuspended && !showingOriginal && !dialog && !document.hidden &&
       providerReady() && transport && currentRoute() === route && routeAllowed(policy) && documentAllowed();
   }
 
@@ -2148,9 +2206,10 @@
       blocked = false;
     }
     const policy = readSitePolicy();
-    if (!policy.enabled || policy.siteBlocked) showingOriginal = false;
-    routeProtected = policy.enabled && (!routeAllowed(policy) || !documentAllowed());
-    const allowed = policy.enabled && !routeProtected && !pageSuspended && !showingOriginal &&
+    const enabled = policy.enabled || manualSelection !== null;
+    if (!enabled || policy.siteBlocked) showingOriginal = false;
+    routeProtected = enabled && (!routeAllowed(policy) || !documentAllowed());
+    const allowed = enabled && !routeProtected && !pageSuspended && !showingOriginal &&
       !dialog && !document.hidden && providerReady() && transport;
     if (allowed && !observer) {
       if (quarantineOnResume) {
@@ -2162,11 +2221,11 @@
       begin();
     }
     if (!allowed && (observer || active || timer !== undefined)) {
-      stopTranslation(!policy.enabled || policy.siteBlocked || !(showingOriginal || dialog || document.hidden));
+      stopTranslation(!enabled || policy.siteBlocked || !(showingOriginal || dialog || document.hidden));
     }
 
     // An opted-in page can recover after late metadata or a SPA move without attaching an observer to a blocked page.
-    if (policy.enabled && !policy.siteBlocked && !pageSuspended && !document.hidden && !showingOriginal && !dialog &&
+    if (enabled && !policy.siteBlocked && !pageSuspended && !document.hidden && !showingOriginal && !dialog &&
       providerReady() && transport) {
       routeTimer ??= setTimeout(() => {
         routeTimer = undefined;
@@ -2342,15 +2401,16 @@
     return nodes.size > 0;
   }
 
-  function collect() {
+  function collect(snapshot = false) {
     if (!translationAllowed()) return [];
+    const manualOnly = manualSelection && !readSitePolicy().enabled;
     const groups = [];
     const clipCache = new Map();
     const privacyCache = new WeakMap();
     let chars = 0;
     let count = 0;
     const now = Date.now();
-    const roots = Array.from(visibleTargets, root => [root, root.getBoundingClientRect().top]);
+    const roots = Array.from(snapshot ? targets : visibleTargets, root => [root, root.getBoundingClientRect().top]);
     roots.sort((a, b) => a[1] - b[1]);
     for (const [root] of roots) {
       if (!root.isConnected || excluded(root, privacyCache)) continue;
@@ -2363,13 +2423,16 @@
         if (!state) continue;
         const block = node.parentElement.closest(TEXT_BLOCK) ?? root;
         let offset = 0;
-        for (const part of state.parts) {
+        const selected = manualSelection?.get(node);
+        for (const [index, part] of state.parts.entries()) {
           const start = offset + part.leading.length;
           offset += (part.output ?? part.raw).length;
-          if (part.output !== null || part.failures >= 2 || !textToTranslate(part.value) ||
+          if (!snapshot && manualOnly &&
+            (selected?.original !== state.original || !selected.parts.has(index))) continue;
+          if (part.output !== null || (!snapshot && part.failures >= 2) || !textToTranslate(part.value) ||
             !textInView(node, start, start + part.value.length, clipCache)) continue;
           if (part.readyUntil <= now) part.ready = null;
-          if (count >= PARTS_PER_BATCH || chars + part.value.length > CHARS_PER_BATCH) return groups;
+          if (!snapshot && (count >= PARTS_PER_BATCH || chars + part.value.length > CHARS_PER_BATCH)) return groups;
           if (block !== previousBlock || !group) {
             group = { parts: [], refs: [] };
             groups.push(group);
@@ -2959,7 +3022,13 @@
 
   window.addEventListener("keydown", event => {
     if (!event.isTrusted || dialog || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || !event.altKey) return;
-    if (event.code !== "KeyT" || event.composedPath().some(isEditableTarget)) return;
+    if (event.composedPath().some(isEditableTarget)) return;
+    if (event.code === "KeyY" && !event.shiftKey) {
+      event.preventDefault();
+      translateCurrentView();
+      return;
+    }
+    if (event.code !== "KeyT") return;
     event.preventDefault();
     if (event.shiftKey) toggleCurrentSite();
     else toggleOriginalView();

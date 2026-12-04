@@ -6,9 +6,10 @@
 
 As you scroll, the text that comes into view is replaced with a translation. The model reads neighboring pieces of a paragraph together, including words inside links and emphasis. Translation is off on every site until you turn it on.
 
+- **Manual or automatic.** Press **Alt+Y** to translate the current view once without enabling auto-translate.
 - **As you scroll.** When part of a text segment comes into view, the script sends the segment for translation. It can include words just outside the viewport.
 - **Your model, your key.** OpenAI, Anthropic, Gemini, xAI, DeepSeek, or any OpenAI-compatible endpoint, including local models.
-- **Private by default.** Off everywhere until enabled per site. The script skips recognized login, payment and message pages. Requests omit cookies and page-address metadata. A URL written in the selected text can reach the provider.
+- **Private by default.** No translation requests until you translate manually or enable auto-translate per site. The script skips recognized login, payment and message pages. Requests omit cookies and page-address metadata. A URL written in the selected text can reach the provider.
 - **Desktop and mobile.** Works in Firefox, Chromium browsers, Firefox for Android and Safari on iPhone and iPad.
 
 On Greasy Fork the script is listed as **Visible Text Translator**.
@@ -17,9 +18,9 @@ On Greasy Fork the script is listed as **Visible Text Translator**.
 
 1. Install the latest [Tampermonkey](https://www.tampermonkey.net/) and [install the userscript from Greasy Fork](https://greasyfork.org/en/scripts/606658-visible-text-translator).
 2. Open **Translator Settings** from Tampermonkey's menu. Choose a target language, provider and model. Use **Set API Key…** when your provider requires a key. Enter it in the browser prompt, which displays the input as you type.
-3. Check **Enable auto-translate on this site** and save. Use **Alt+Shift+T** to turn site translation on or off and **Alt+T** to switch between original and translated text. Showing the original stops new requests and cancels work in progress until you switch back.
+3. Save your settings, then press **Alt+Y** (or choose **Translate Current View Once** from the userscript menu) to translate the current view without enabling auto-translate. Scrolling or newly added text requires another manual action. For automatic translation as you scroll, check **Enable auto-translate on this site** or use **Alt+Shift+T**. **Alt+T** switches between original and translated text in either mode; showing the original cancels work in progress. Manual translation does not change saved site settings, does not carry over to another page, and respects all site/path blocks and privacy exclusions. If auto-translate is already on, a manual action leaves it on.
 
-Firefox users can also use the current version of [Violentmonkey](https://addons.mozilla.org/en-US/firefox/addon/violentmonkey/). This requires Firefox's privileged content-script networking. On Chromium, use Tampermonkey. On mobile, use Tampermonkey with [Firefox for Android](https://addons.mozilla.org/android/addon/tampermonkey/) or [Safari on iPhone and iPad](https://www.tampermonkey.net/index.php?browser=safari&locale=en), and open settings, site translation and the original/translated switch from its menu.
+Firefox users can also use the current version of [Violentmonkey](https://addons.mozilla.org/en-US/firefox/addon/violentmonkey/). This requires Firefox's privileged content-script networking. On Chromium, use Tampermonkey. On mobile, use Tampermonkey with [Firefox for Android](https://addons.mozilla.org/android/addon/tampermonkey/) or [Safari on iPhone and iPad](https://www.tampermonkey.net/index.php?browser=safari&locale=en), and open settings, translate the current view once, toggle auto-translate and switch between original and translated text from its menu.
 
 The interface follows your browser's language preferences, with English as the fallback. Settings also offer English, Korean, Japanese, Simplified Chinese and Traditional Chinese. The target language is a separate setting.
 
@@ -70,9 +71,10 @@ Report bugs through [GitHub Issues](https://github.com/nobadwordss/viewport-tran
 
 스크롤해서 화면에 들어온 텍스트를 번역문으로 바꿉니다. LLM은 링크나 강조 표시 안의 단어도 같은 문단의 인접한 텍스트와 함께 읽습니다. 처음에는 모든 사이트에서 번역이 꺼져 있습니다.
 
+- **수동 또는 자동 번역.** **Alt+Y**로 자동 번역을 켜지 않고 현재 화면을 한 번 번역할 수 있습니다.
 - **스크롤에 맞춰 번역합니다.** 텍스트 조각의 일부가 화면에 들어오면 해당 조각을 번역하므로 화면 밖의 인접한 단어도 함께 전송될 수 있습니다.
 - **내 모델, 내 키.** OpenAI, Anthropic, Gemini, xAI, DeepSeek와 로컬 모델을 포함한 OpenAI 호환 API를 쓸 수 있습니다.
-- **기본은 비공개.** 사이트별로 직접 켜기 전에는 동작하지 않습니다. 감지한 로그인·결제·메시지 화면은 건너뜁니다. 요청에는 쿠키와 페이지 주소를 별도로 첨부하지 않습니다. 번역할 본문에 적힌 URL은 제공자에게 전송될 수 있습니다.
+- **기본은 비공개.** 수동 번역을 실행하거나 사이트별 자동 번역을 켜기 전에는 번역 요청을 보내지 않습니다. 감지한 로그인·결제·메시지 화면은 건너뜁니다. 요청에는 쿠키와 페이지 주소를 별도로 첨부하지 않습니다. 번역할 본문에 적힌 URL은 제공자에게 전송될 수 있습니다.
 - **PC와 모바일.** Firefox, Chromium 계열 브라우저, Android용 Firefox, iPhone·iPad의 Safari에서 동작합니다.
 
 Greasy Fork에는 **화면 텍스트 번역기(Visible Text Translator)**라는 이름으로 올라가 있습니다.
@@ -81,9 +83,9 @@ Greasy Fork에는 **화면 텍스트 번역기(Visible Text Translator)**라는 
 
 1. 최신 [Tampermonkey](https://www.tampermonkey.net/)를 설치한 뒤 [Greasy Fork에서 유저스크립트를 설치](https://greasyfork.org/ko/scripts/606658-visible-text-translator)합니다.
 2. Tampermonkey 메뉴에서 **화면 번역 설정**을 열고 번역 언어, 제공자, 모델을 선택합니다. 키가 필요한 제공자는 **API 키 설정…**을 눌러 브라우저 대화상자에 입력합니다. 입력하는 키는 대화상자에 표시됩니다.
-3. **이 사이트에서 자동 번역 켜기**를 선택하고 저장합니다. **Alt+Shift+T**로 사이트 번역을 켜거나 끄고, **Alt+T**로 원문과 번역문을 전환합니다. 원문 보기 중에는 새 요청을 보내지 않고 진행 중이던 번역을 취소합니다.
+3. 설정을 저장한 뒤 **Alt+Y**를 누르거나 유저스크립트 메뉴에서 **현재 화면 한 번 번역**을 선택하면, 자동 번역을 켜지 않고 현재 화면만 번역합니다. 스크롤한 뒤나 새로 추가된 텍스트를 번역하려면 다시 실행하세요. 스크롤에 따라 계속 번역하려면 **이 사이트에서 자동 번역 켜기**를 선택하거나 **Alt+Shift+T**를 누릅니다. **Alt+T**는 두 방식 모두에서 원문·번역문을 전환하며, 원문 보기 중에는 진행 중이던 번역을 취소합니다. 수동 번역은 저장된 사이트 설정을 바꾸거나 다른 페이지로 이어지지 않으며, 사이트·경로 차단과 개인정보 보호 제외 규칙을 그대로 따릅니다. 이미 자동 번역을 켜 둔 경우에는 수동 실행 후에도 자동 번역이 유지됩니다.
 
-Firefox에서는 권한이 있는 콘텐츠 스크립트로 요청을 보낼 수 있는 최신 [Violentmonkey](https://addons.mozilla.org/ko/firefox/addon/violentmonkey/)도 사용할 수 있습니다. Chromium 계열에서는 Tampermonkey를 사용하세요. 모바일에서는 [Android용 Firefox](https://addons.mozilla.org/android/addon/tampermonkey/) 또는 [iPhone·iPad용 Safari](https://www.tampermonkey.net/index.php?browser=safari&locale=en)의 Tampermonkey 메뉴에서 설정, 사이트 번역, 원문·번역문 전환을 이용합니다.
+Firefox에서는 권한이 있는 콘텐츠 스크립트로 요청을 보낼 수 있는 최신 [Violentmonkey](https://addons.mozilla.org/ko/firefox/addon/violentmonkey/)도 사용할 수 있습니다. Chromium 계열에서는 Tampermonkey를 사용하세요. 모바일에서는 [Android용 Firefox](https://addons.mozilla.org/android/addon/tampermonkey/) 또는 [iPhone·iPad용 Safari](https://www.tampermonkey.net/index.php?browser=safari&locale=en)의 Tampermonkey 메뉴에서 설정, 현재 화면 한 번 번역, 자동 번역 켜기·끄기, 원문·번역문 전환을 이용합니다.
 
 설정 화면의 언어는 브라우저 설정을 따르며, 지원하지 않는 언어는 영어로 표시합니다. 설정에서 영어, 한국어, 일본어, 중국어 간체·번체 중 하나를 직접 고를 수도 있습니다. 번역 언어는 따로 설정합니다.
 

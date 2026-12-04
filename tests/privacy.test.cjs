@@ -217,6 +217,120 @@ async function browserTests() {
   }
 
   const cases = [
+    ["manual menu on touch devices preserves existing auto translation", async () => {
+      const shared = storage([defaultKey, ["site-policy:example.test", site(true)]]);
+      const tab = await open({ shared, touch: true });
+      await waitRequest(tab);
+      tab.menu(/^Translate Current View Once$/);
+      await sleep(250);
+      assert(tab.requests.length === 1, "Manual action duplicated an active automatic request");
+      complete(tab.requests[0]);
+      await until(() => tab.doc.querySelector("p").textContent === "Translated text", "Automatic result did not render");
+      tab.doc.body.insertAdjacentHTML("beforeend", "<p>New automatic article</p>");
+      await until(() => tab.requests.length === 2, "Manual action disabled automatic translation");
+      assert(shared.values.get("site-policy:example.test").enabled, "Manual action changed saved auto consent");
+    }],
+    ["original view cancels manual work and changed text needs another action", async () => {
+      const tab = await open();
+      tab.menu(/^Translate Current View Once/);
+      await waitRequest(tab);
+      tab.menu(/^Show Original Text/);
+      assert(tab.requests[0].aborted, "Original view did not cancel manual work");
+      complete(tab.requests[0]);
+      tab.doc.querySelector("p").textContent = "Replacement article text";
+      tab.menu(/^Show Translated Text/);
+      await sleep(400);
+      assert(tab.requests.length === 1, "Manual selection admitted replacement text");
+      tab.menu(/^Translate Current View Once/);
+      await until(() => tab.requests.length === 2, "Explicit action did not admit replacement text");
+    }],
+    ["manual translation leaves auto consent off and only sends the selected view", async () => {
+      const tab = await open({ html: "<p id=first>Visible manual article</p><p id=second style='margin-top:900px'>Later article</p>" });
+      await noSend(tab, "Manual mode sent text before an action");
+      tab.menu(/^Translate Current View Once/);
+      await waitRequest(tab);
+      assert(inputGroups(tab.requests[0]).flatMap(group => group.parts).join("|") === "Visible manual article", "Manual selection included offscreen text");
+      complete(tab.requests[0]);
+      await until(() => tab.doc.querySelector("#first").textContent === "Translated text", "Manual result was not rendered");
+      assert(!tab.shared.values.has("site-policy:example.test") && !tab.shared.values.has("enabled-sites"), "Manual translation persisted auto consent");
+      tab.doc.querySelector("#first").insertAdjacentHTML("afterend", "<p>Newly inserted article</p>");
+      await sleep(400);
+      assert(tab.requests.length === 1, "DOM additions triggered automatic translation");
+      tab.win.scrollTo(0, 900);
+      await sleep(400);
+      assert(tab.requests.length === 1, "Scrolling triggered automatic translation");
+      tab.menu(/^Translate Current View Once/);
+      await until(() => tab.requests.length === 2, "Second manual action did not translate the new view");
+      assert(inputGroups(tab.requests[1]).flatMap(group => group.parts).includes("Later article"), "Second manual action missed new text");
+    }],
+    ["manual translation supports multiple batches and original view", async () => {
+      const html = Array.from({ length: 30 }, (_, i) => `<p style="margin:0;font-size:8px;line-height:9px">Article number ${i}</p>`).join("");
+      const tab = await open({ html });
+      tab.menu(/^Translate Current View Once/);
+      await waitRequest(tab);
+      assert(inputGroups(tab.requests[0]).flatMap(group => group.parts).length === 24, "First manual batch has an unexpected size");
+      complete(tab.requests[0], text => "Result " + text);
+      await until(() => tab.requests.length === 2, "Manual translation stopped after one batch");
+      complete(tab.requests[1], text => "Result " + text);
+      await until(() => Array.from(tab.doc.querySelectorAll("p")).every(p => p.textContent.startsWith("Result ")), "Not all selected parts were rendered");
+      tab.menu(/^Show Original Text/);
+      assert(tab.doc.querySelector("p").textContent === "Article number 0", "Manual original view failed");
+      tab.menu(/^Show Translated Text/);
+      await until(() => tab.doc.querySelector("p").textContent === "Result Article number 0", "Manual translated view failed");
+      assert(tab.requests.length === 2, "Original toggle did not reuse manual translations");
+    }],
+    ["manual translation respects privacy blocks and missing configuration", async () => {
+      for (const options of [
+        { shared: storage([defaultKey, ["site-block:example.test", true]]) },
+        { shared: storage([defaultKey, ["site-policy:example.test", site(false, [], ["/docs"])]]), path: "/docs" },
+        { shared: storage([defaultKey, ["site-policy:example.test", site(false, ["/docs"])]]), path: "/other" },
+        { path: "/account" },
+        { html: "<form><p>Private form text</p></form>" },
+        { shared: storage([]) },
+        { managerVersion: "4.9" },
+      ]) {
+        const tab = await open(options);
+        tab.menu(/^Translate Current View Once/);
+        await noSend(tab, "Manual action bypassed privacy or configuration checks");
+        assert(!tab.shared.values.get("site-policy:example.test")?.enabled, "Manual action enabled auto translation");
+      }
+    }],
+    ["manual consent is revoked on navigation and remote blocking", async () => {
+      for (const remoteBlock of [false, true]) {
+        const tab = await open();
+        tab.menu(/^Translate Current View Once/);
+        await waitRequest(tab);
+        if (remoteBlock) tab.shared.write("site-block:example.test", true);
+        else tab.navigate("/another-article");
+        assert(tab.requests[0].aborted, "Manual request survived consent revocation");
+        complete(tab.requests[0]);
+        tab.doc.body.innerHTML = "<p>Different article after navigation</p>";
+        await sleep(400);
+        assert(tab.requests.length === 1, "Manual consent carried over after revocation");
+        assert(tab.watches.size === 0, "Manual observers survived consent revocation");
+        assert(tab.doc.querySelector("p").textContent === "Different article after navigation", "Stale manual result rendered");
+      }
+    }],
+    ["manual shortcut handles modifiers and ignores editable or fabricated events", async () => {
+      let keydown;
+      const tab = await open({ setup(doc) {
+        const win = doc.defaultView;
+        const add = win.addEventListener.bind(win);
+        win.addEventListener = (type, handler, ...args) => {
+          if (type === "keydown") keydown = handler;
+          return add(type, handler, ...args);
+        };
+      } });
+      tab.win.dispatchEvent(new tab.win.KeyboardEvent("keydown", { code: "KeyY", altKey: true }));
+      const event = { isTrusted: true, code: "KeyY", altKey: true, composedPath: () => [tab.doc.body], preventDefault() {} };
+      for (const ignored of ["repeat", "isComposing", "ctrlKey", "metaKey", "shiftKey"]) keydown({ ...event, [ignored]: true });
+      keydown({ ...event, composedPath: () => [tab.doc.createElement("textarea")] });
+      await noSend(tab, "Ignored manual shortcut triggered translation");
+      let prevented = false;
+      keydown({ ...event, preventDefault() { prevented = true; } });
+      await waitRequest(tab);
+      assert(prevented, "Manual shortcut did not prevent its default action");
+    }],
     ["fresh install and fabricated page events", async () => {
       const tab = await open({ shared: storage([]), host: "boards.4chan.org", path: "/g/" });
       tab.win.dispatchEvent(new tab.win.KeyboardEvent("keydown", { code: "KeyT", altKey: true, shiftKey: true }));
