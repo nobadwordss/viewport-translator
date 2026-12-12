@@ -1,0 +1,31 @@
+name: Browser regression tests
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, chromium]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Check JavaScript syntax
+        run: |
+          node --check viewport-translator.user.js
+          node --check tests/privacy.test.cjs
+      - name: Run browser scenarios
+        env:
+          VT_BROWSER: ${{ matrix.browser }}
+          CHROMIUM: google-chrome
+        run: node --test tests/privacy.test.cjs

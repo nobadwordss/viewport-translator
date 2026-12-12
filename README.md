@@ -62,9 +62,21 @@ Translation works on most sites. These sites have tuned rules:
 
 Local signals cannot identify all unlabeled private or adult content on an enabled page. If a SPA keeps the old text when leaving a protected route, the script skips those existing text nodes until the page replaces them. A reload can also restore translation on the public route. Cross-tab cancellation depends on the userscript manager delivering storage changes. The script also checks the latest locally visible values before sending. Canceling a request cannot recall data the endpoint has already received.
 
-## Regression tests
+## Development and regression tests
 
-Run `node --test tests/privacy.test.cjs` with Firefox and Node.js installed. The suite uses real browser DOM, layout and navigation with mock userscript storage and outbound requests. It calls no provider API.
+Edit [the userscript](viewport-translator.user.js) directly. The same file runs in the browser and ships to Greasy Fork without a build step.
+
+- For a new site, register the host in `resolveSite` and keep selectors, path rules and element exclusions together in its adapter. Check both public and excluded content, including the site's consent scope.
+- For a new provider, add an entry to `PROVIDERS` with its models, request builder, response reader and catalog handling. All providers share permission checks, transport and translation validation.
+
+With Node.js 22 and the corresponding browser installed, run either command from the repository root.
+
+```sh
+node --test tests/privacy.test.cjs
+VT_BROWSER=chromium node --test tests/privacy.test.cjs
+```
+
+The first command uses Firefox. Set `FIREFOX` or `CHROMIUM` to an executable path if needed. For Chrome, use `VT_BROWSER=chromium CHROMIUM=google-chrome node --test tests/privacy.test.cjs`. The suite uses real browser layout, DOM and navigation with temporary profiles, mock userscript storage and mock outbound requests. It calls no provider API. [GitHub Actions](.github/workflows/regression.yml) runs both browser jobs on pushes and pull requests.
 
 Report bugs through [GitHub Issues](https://github.com/nobadwordss/viewport-translator/issues) with the site, browser, userscript manager and provider. Leave API keys and private page text out of reports.
 
@@ -130,9 +142,21 @@ Firefox에서는 권한이 있는 콘텐츠 스크립트로 요청을 보낼 수
 
 로컬 URL과 DOM 신호로는 번역을 허용한 페이지에서 별도 표시 없이 나타나는 비공개·성인 콘텐츠를 모두 판별할 수 없습니다. SPA가 보호된 경로를 벗어난 직후 이전 화면의 텍스트를 유지하면 해당 텍스트는 페이지가 교체할 때까지 건너뜁니다. 공개 화면을 새로고침해 번역을 다시 시작할 수도 있습니다. 다른 탭의 변경은 유저스크립트 관리자가 전달하며, 전송 직전에도 현재 탭에서 확인 가능한 최신 값을 검사합니다. 요청을 취소해도 엔드포인트가 이미 받은 데이터는 회수할 수 없습니다.
 
-### 회귀 테스트
+### 개발 및 회귀 테스트
 
-Firefox와 Node.js가 설치된 환경에서 `node --test tests/privacy.test.cjs`를 실행합니다. 실제 브라우저의 DOM, 레이아웃, 경로 이동을 사용하며 유저스크립트 저장소와 API 요청을 모의 처리합니다. 제공자 API에는 연결하지 않습니다.
+[유저스크립트](viewport-translator.user.js)를 직접 수정합니다. 별도 빌드 없이 같은 파일을 브라우저에서 실행하고 Greasy Fork에 배포합니다.
+
+- 사이트를 추가할 때는 `resolveSite`에 호스트를 등록하고 해당 사이트의 선택자, 경로 규칙, 제외 조건을 한곳에 모읍니다. 공개 콘텐츠와 제외 대상, 사이트별 번역 허용 범위를 함께 테스트하세요.
+- 제공자를 추가할 때는 `PROVIDERS`에 모델, 요청 생성, 응답 해석, 모델 목록 처리를 등록합니다. 전송 허용 여부 확인, 통신, 번역 결과 검증은 모든 제공자가 공유합니다.
+
+Node.js 22와 해당 브라우저를 설치한 뒤 저장소 루트에서 실행합니다.
+
+```sh
+node --test tests/privacy.test.cjs
+VT_BROWSER=chromium node --test tests/privacy.test.cjs
+```
+
+첫 명령은 Firefox용입니다. 필요한 경우 `FIREFOX` 또는 `CHROMIUM`에 실행 파일 경로를 지정하세요. Chrome에서는 `VT_BROWSER=chromium CHROMIUM=google-chrome node --test tests/privacy.test.cjs`로 실행합니다. 임시 프로필에서 실제 브라우저의 DOM, 레이아웃, 경로 이동을 사용하며 유저스크립트 저장소와 API 요청을 모의 처리합니다. 제공자 API에는 연결하지 않습니다. [GitHub Actions](.github/workflows/regression.yml)는 푸시와 풀 리퀘스트마다 두 브라우저에서 테스트를 실행합니다.
 
 버그는 [GitHub Issues](https://github.com/nobadwordss/viewport-translator/issues)에 사이트, 브라우저, 유저스크립트 관리자, API 제공자와 함께 알려 주세요. API 키나 비공개 페이지 내용은 포함하지 마세요.
 

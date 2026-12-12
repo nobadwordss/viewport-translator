@@ -439,6 +439,23 @@ async function browserTests() {
       assert(tab.watches.size === 0, "Fresh install attached a DOM observer");
       assert(tab.shared.values.size === 0, "Fabricated events wrote to storage");
     }],
+    ["site adapters preserve opt-in boundaries for aliases, mobile hosts and generic pages", async () => {
+      const shared = storage([defaultKey, ["enabled-sites", ["reddit.com", "4chan.org", "bilibili.com"]]]);
+      const story = "<shreddit-post><p slot=title>Article title</p></shreddit-post>";
+      const board = "<div class=post><blockquote class=postMessage>Public board text</blockquote></div>";
+      const video = "<h1 class=video-title>Video title</h1>";
+      const enabled = await Promise.all([
+        open({ shared, host: "old.reddit.com", html: story }),
+        open({ shared, host: "boards.4channel.org", path: "/g/", html: board }),
+        open({ shared, host: "search.bilibili.com", path: "/video", html: video }),
+      ]);
+      await Promise.all(enabled.map(waitRequest));
+      for (const [host, html] of [["m.reddit.com", story], ["m.bilibili.com", video], ["4chan.org", board]]) {
+        const tab = await open({ shared, host, html });
+        await noSend(tab, "Another host's consent was reused on " + host);
+        assert(!tab.watches.size, "Unapproved host started observation on " + host);
+      }
+    }],
     ["provider ready, different site enabled", async () => {
       const tab = await open({ shared: storage([defaultKey, ["enabled-sites", ["other.test"]]]) });
       tab.win.dispatchEvent(new tab.win.KeyboardEvent("keydown", { code: "KeyT", altKey: true, shiftKey: true }));
@@ -1071,6 +1088,59 @@ async function browserTests() {
       assert(local.requests[0].details.url === "http://localhost:11434/v1/chat/completions" &&
         !local.requests[0].details.headers.Authorization, "Custom endpoint was wrong or received a key for a different URL");
     }],
+    ["Anthropic and Gemini catalogs paginate, filter unsupported entries and keep page text local", async () => {
+      for (const [provider, first, next, rejected, cursor, pages] of [
+        ["anthropic", "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "after_id=page-2", [
+          { data: [{ id: "claude-haiku-5-5", type: "model" },
+            { id: "claude-opus-5-5", type: "model", lifecycle: "retired" }], has_more: true, last_id: "page-2" },
+          { data: [{ id: "claude-sonnet-5-5", type: "model" }] },
+        ]],
+        ["gemini", "gemini-3.5-flash-lite", "gemini-2.5-pro", "gemini-2.5-flash", "pageToken=page-2", [
+          { models: [{ name: "models/gemini-3.5-flash-lite" },
+            { name: "models/gemini-2.5-flash", supportedGenerationMethods: ["embedContent"] }], nextPageToken: "page-2" },
+          { models: [{ name: "models/gemini-2.5-pro" }] },
+        ]],
+      ]) {
+        const shared = storage([["settings", { provider, model: first }], ["api-key:" + provider, "fixture-key"]]);
+        const tab = await open({ shared });
+        const form = openSettings(tab).querySelector("form");
+        for (const [index, page] of pages.entries()) {
+          await until(() => tab.requests.length > index, "Missing catalog page for " + provider);
+          const { details } = tab.requests[index];
+          assert(details.method === "GET" && details.data === undefined && details.redirect === "error" &&
+            (index === 0 || details.url.includes(cursor)), "Invalid catalog request for " + provider);
+          details.onload({ status: 200, responseText: JSON.stringify(page) });
+        }
+        await until(() => !form.querySelector("button[type=submit]").disabled, "Catalog did not finish");
+        const model = Array.from(form.querySelectorAll("select")).find(select => select.value === first);
+        assert(model && Array.from(model.options, option => option.value).join() === [first, next].join(),
+          "Catalog lost a page or admitted " + rejected);
+      }
+    }],
+    ["xAI and DeepSeek reject partial output and render complete translations", async () => {
+      for (const provider of ["xai", "deepseek"]) {
+        const shared = storage([["settings", { provider, effort: "high" }], ["api-key:" + provider, "fixture-key"],
+          ["enabled-sites", ["example.test"]]]);
+        const tab = await open({ shared });
+        const text = JSON.stringify({ translations: [{ id: 0, parts: ["Verified translation"] }] });
+        for (const index of [0, 1]) {
+          await until(() => tab.requests.length > index, "Missing translation request for " + provider);
+          const { details } = tab.requests[index];
+          const body = JSON.parse(details.data);
+          const messages = body.input ?? body.messages;
+          assert(JSON.parse(messages[1].content)[0].parts[0] === "Public article text" &&
+            (body.reasoning?.effort ?? body.reasoning_effort) === "high", "Malformed request for " + provider);
+          assert(tab.doc.querySelector("p").textContent === "Public article text", "Partial output was rendered");
+          const data = provider === "xai"
+            ? { status: index ? "completed" : "incomplete",
+              output: [{ type: "message", content: [{ type: "output_text", text }] }] }
+            : { choices: [{ finish_reason: index ? "stop" : "length", message: { content: text } }] };
+          details.onload({ status: 200, responseText: JSON.stringify(data) });
+        }
+        await until(() => tab.doc.querySelector("p").textContent === "Verified translation",
+          "Complete output was rejected for " + provider);
+      }
+    }],
     ["GPT-6.3 Astra offers supported options and sends low effort after catalog refresh", async () => {
       const model = "gpt-6.3-astra";
       const shared = storage([defaultKey, ["settings", { provider: "openai", model }]]);
@@ -1528,8 +1598,16 @@ async function browserTests() {
   return { count: cases.length, failures };
 }
 
-test("privacy regression suite in Firefox", { timeout: 90_000 }, async t => {
-  const profile = mkdtempSync(join(tmpdir(), "viewport-translator-firefox-"));
+const engine = process.env.VT_BROWSER || "firefox";
+
+function launchBrowser(profile, url) {
+  const options = { stdio: ["ignore", "ignore", "pipe"] };
+  if (engine === "chromium") {
+    return spawn(process.env.CHROMIUM || "chromium", [
+      "--headless", "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
+      "--window-size=1280,900", "--lang=en-US", `--user-data-dir=${profile}`, url,
+    ], options);
+  }
   writeFileSync(join(profile, "user.js"), [
     'user_pref("app.update.auto", false);',
     'user_pref("app.normandy.enabled", false);',
@@ -1537,7 +1615,16 @@ test("privacy regression suite in Firefox", { timeout: 90_000 }, async t => {
     'user_pref("network.captive-portal-service.enabled", false);',
     'user_pref("network.connectivity-service.enabled", false);',
     'user_pref("toolkit.telemetry.enabled", false);',
+    'user_pref("intl.accept_languages", "en-US, en");',
   ].join("\n"));
+  return spawn(process.env.FIREFOX || "firefox", [
+    "--headless", "--no-remote", "--profile", profile, url,
+  ], options);
+}
+
+test(`privacy regression suite in ${engine}`, { timeout: 120_000 }, async t => {
+  assert(["firefox", "chromium"].includes(engine), "Set VT_BROWSER to firefox or chromium");
+  const profile = mkdtempSync(join(tmpdir(), `viewport-translator-${engine}-`));
   let resolveResult;
   const result = new Promise(resolve => { resolveResult = resolve; });
   const server = createServer(async (request, response) => {
@@ -1563,21 +1650,19 @@ test("privacy regression suite in Firefox", { timeout: 90_000 }, async t => {
   t.after(async () => {
     server.closeAllConnections();
     server.close();
-    if (browser && browser.exitCode === null && browser.signalCode === null) {
+    if (browser?.pid && browser.exitCode === null && browser.signalCode === null) {
       browser.kill();
       await once(browser, "close");
     }
-    rmSync(profile, { recursive: true, force: true });
+    rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   let logs = "";
-  browser = spawn(process.env.FIREFOX ?? "firefox", [
-    "--headless", "--no-remote", "--profile", profile, `http://127.0.0.1:${server.address().port}/`,
-  ], { stdio: ["ignore", "ignore", "pipe"] });
+  browser = launchBrowser(profile, `http://127.0.0.1:${server.address().port}/`);
   browser.stderr.on("data", chunk => { logs = (logs + chunk).slice(-2000); });
   const report = await Promise.race([result, once(browser, "exit").then(([code]) => {
-    throw new Error(`Firefox exited (${code})\n${logs}`);
+    throw new Error(`${engine} exited (${code})\n${logs}`);
   })]);
   assert.deepEqual(report.failures, []);
   t.diagnostic(`${report.count} browser scenarios passed with mocked userscript storage and HTTP requests.`);
