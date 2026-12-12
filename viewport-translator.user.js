@@ -5,7 +5,7 @@
 // @name:zh-CN 可见文本翻译器
 // @name:zh-TW 可見文字翻譯器
 // @namespace https://github.com/nobadwordss/viewport-translator
-// @version 0.6.6
+// @version 0.6.7
 // @description Translate visible web text in place with your selected LLM API. Opt in per site. Includes rules for Reddit, 4chan, Bilibili, Linux.do, Phoronix, Arch Linux, ArchWiki and Amazon.co.jp.
 // @description:ko 선택한 LLM API로 화면의 텍스트를 제자리에서 번역합니다. 사이트별로 직접 켜서 사용하며 Reddit, 4chan, Bilibili, Linux.do, Phoronix, Arch Linux, ArchWiki, Amazon.co.jp 전용 규칙을 지원합니다.
 // @description:ja 選択したLLM APIで表示中のテキストをその場で翻訳します。サイトごとに有効化でき、Reddit・4chan・Bilibili・Linux.do・Phoronix・Arch Linux・ArchWiki・Amazon.co.jpの専用ルールにも対応。
@@ -552,6 +552,7 @@
       name: "OpenAI",
       defaultModel: "gpt-6-luna",
       models: {
+        "gpt-6.3-astra": { effort: GPT_EXTENDED_EFFORT, initial: "low", speeds: FAST },
         "gpt-6.2-astra": { effort: GPT_EXTENDED_EFFORT, initial: "low", speeds: FAST_AND_ULTRAFAST },
         "gpt-6.2-sol": { effort: GPT_EXTENDED_EFFORT, initial: "low", speeds: FAST_AND_ULTRAFAST },
         "gpt-6.1-sol": { effort: GPT_EXTENDED_EFFORT, initial: "low", speeds: FAST_AND_ULTRAFAST },
@@ -837,10 +838,12 @@
   }
 
   function normalizeModelOptions(provider, model, options) {
-    // Also discard capability guesses saved by an earlier catalog refresh.
-    if (provider === "openai" && !documentedModel(provider, model) &&
-      !documentedModel(provider, model.replace(/-\d{4}-\d{2}-\d{2}$/, ""))) {
-      options = EMPTY_MODEL_OPTIONS;
+    // The OpenAI catalog only supplies IDs. Refresh stale capabilities saved before
+    // a model was documented, without guessing speed tiers for dated snapshots.
+    if (provider === "openai") {
+      const exact = documentedModel(provider, model);
+      const family = documentedModel(provider, model.replace(/-\d{4}-\d{2}-\d{2}$/, ""));
+      options = exact ?? (family ? { ...family, speeds: [] } : EMPTY_MODEL_OPTIONS);
     }
     const effort = supportedValues(options.effort, API_EFFORTS[provider]);
     const speeds = supportedValues(options.speeds, API_SPEEDS[provider]);
@@ -916,6 +919,8 @@
       ? normalizeModelOptions(provider, raw.model, saved) : undefined;
     const model = modelOptions || Object.hasOwn(models, raw?.model) ? raw.model : defaultModel ?? Object.keys(models)[0];
     const options = modelOptions ?? models[model];
+    const previouslyInferred = provider === "openai" && modelOptions && saved.effort?.length === 0 &&
+      options.effort.length > 0;
     const normalized = {
       uiLanguage,
       language: Object.hasOwn(LANGUAGES, raw?.language) ? raw.language : DEFAULT_TARGET_LANGUAGE,
@@ -924,7 +929,8 @@
       customBaseUrl,
       customModel,
       speed: options.speeds?.includes(raw?.speed) ? raw.speed : "standard",
-      effort: options.effort.includes(raw?.effort) || raw?.effort === "default" ? raw.effort : options.initial,
+      effort: options.effort.includes(raw?.effort) || (raw?.effort === "default" && !previouslyInferred)
+        ? raw.effort : options.initial,
     };
     if (modelOptions) normalized.modelOptions = modelOptions;
     return normalized;
@@ -1329,14 +1335,8 @@
       const documented = documentedModel(provider, id);
       switch (provider) {
         case "openai": {
-          if (documented) {
-            add(id, documented, undefined, documented.deprecated);
-            break;
-          }
           const base = id.replace(/-\d{4}-\d{2}-\d{2}$/, "");
-          const family = documentedModel(provider, base);
-          if (family) add(id, { effort: family.effort, initial: family.initial }, undefined, family.deprecated);
-          else if (isNewerOpenAiGeneration(base)) add(id, EMPTY_MODEL_OPTIONS);
+          if (documentedModel(provider, base) || isNewerOpenAiGeneration(base)) add(id, EMPTY_MODEL_OPTIONS);
           break;
         }
         case "anthropic": {
@@ -1531,7 +1531,6 @@
   let key = readApiKey(settings.provider, settings.customBaseUrl);
   let route = currentRoute();
   let routeProtected = false;
-  let quarantineOnResume = false;
   const previousPageText = new WeakSet();
   let observer;
   let mutations;
@@ -1761,6 +1760,7 @@
     const { enabled, allow, deny, siteBlocked } = readSitePolicy();
     if (enable && (siteBlocked || !routeAllowed({ allow, deny, siteBlocked }) || !documentAllowed())) return false;
     if (!enable) stopTranslation();
+    else blocked = false;
     if (enabled !== enable) {
       GM_setValue(SITE_POLICY, { enabled: enable, allow, deny });
     }
@@ -1819,20 +1819,18 @@
     blocked = false;
     if (!policy.enabled) manualSelection ??= new WeakMap();
     if (!refreshPage()) return;
-    if (!policy.enabled) {
-      // Scan synchronously: IntersectionObserver may not have delivered its first entries yet.
-      // Capture every visible part, not just the first API batch. Later scrolls and DOM additions
-      // cannot grant consent to new text; another manual action is required.
-      for (const group of collect(true)) {
-        for (const { node, state, part } of group.refs) {
-          let selected = manualSelection.get(node);
-          if (selected?.original !== state.original) {
-            selected = { original: state.original, parts: new Set() };
-            manualSelection.set(node, selected);
-          }
-          selected.parts.add(state.parts.indexOf(part));
-          part.failures = 0;
+    // An explicit retry covers visible failures in either mode. Only manual mode
+    // needs to remember the selection beyond the first API batch.
+    for (const group of collect(true)) {
+      for (const { node, state, part } of group.refs) {
+        part.failures = 0;
+        if (policy.enabled) continue;
+        let selected = manualSelection.get(node);
+        if (selected?.original !== state.original) {
+          selected = { original: state.original, parts: new Set() };
+          manualSelection.set(node, selected);
         }
+        selected.parts.add(state.parts.indexOf(part));
       }
     }
     schedule(0);
@@ -2051,6 +2049,15 @@
     });
   }
 
+  function forEachCommentHost(node, visit) {
+    if (!isBilibili) return;
+    const tree = node.getRootNode();
+    const hosts = tree.host ? BILI_COMMENT_HOSTS.get(tree.host.localName) : "bili-comments";
+    if (!hosts) return;
+    if (node.matches?.(hosts)) visit(node);
+    node.querySelectorAll(hosts).forEach(visit);
+  }
+
   function scan(node) {
     if (!node.isConnected || !node.querySelectorAll) return;
     const match = targetSelector(node);
@@ -2063,13 +2070,16 @@
       if (node.matches?.(match)) observe(node);
       node.querySelectorAll(match).forEach(observe);
     }
-    if (isBilibili) {
-      const tree = node.getRootNode();
-      const hosts = tree.host ? BILI_COMMENT_HOSTS.get(tree.host.localName) : "bili-comments";
-      if (!hosts) return;
-      if (node.matches?.(hosts)) observeCommentHost(node);
-      node.querySelectorAll(hosts).forEach(observeCommentHost);
-    }
+    forEachCommentHost(node, observeCommentHost);
+  }
+
+  function quarantineText(root) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) previousPageText.add(node);
+    // TreeWalker does not cross the shadow boundaries used by Bilibili comments.
+    forEachCommentHost(root, host => {
+      if (host.shadowRoot) quarantineText(host.shadowRoot);
+    });
   }
 
   function scanChanEvent(event) {
@@ -2080,6 +2090,13 @@
     schedule();
   }
 
+  function restoreNode(node, state) {
+    // The page or the user may already have replaced the translated text.
+    if (node.data === state.rendered) node.data = state.original;
+    modified.delete(node);
+    states.delete(node);
+  }
+
   function prune() {
     for (const root of targets) {
       if (root.isConnected) continue;
@@ -2088,10 +2105,7 @@
       visibleTargets.delete(root);
     }
     for (const [node, state] of modified) {
-      if (node.isConnected) continue;
-      if (node.data === state.rendered) node.data = state.original;
-      modified.delete(node);
-      states.delete(node);
+      if (!node.isConnected || node.parentElement?.isContentEditable) restoreNode(node, state);
     }
     for (const [root, watcher] of commentRoots) {
       if (root.isConnected) continue;
@@ -2104,7 +2118,7 @@
   function handleMutations(records) {
     const observing = observer;
     if (!observing || !refreshPage() || observer !== observing) return;
-    let removed = false;
+    let needsPrune = false;
     let changed = false;
     for (const record of records) {
       if (record.type === "characterData") {
@@ -2118,14 +2132,16 @@
       }
       if (record.type === "childList") {
         record.addedNodes.forEach(scan);
-        removed ||= record.removedNodes.length > 0;
+        needsPrune ||= record.removedNodes.length > 0;
+      } else if (record.attributeName === "contenteditable") {
+        needsPrune = true;
       } else if (targetAttributes.includes(record.attributeName)) {
         // Changing an ancestor can make existing descendants match a site selector.
         scan(record.target);
       }
       changed = true;
     }
-    if (removed) prune();
+    if (needsPrune) prune();
     if (changed && active && !active.partsAllowed()) abortActive();
     if (changed) schedule();
   }
@@ -2201,25 +2217,19 @@
     const next = currentRoute();
     if (route !== next) {
       stopTranslation();
-      quarantineOnResume ||= routeProtected;
+      // Mark identities at navigation, even before opt-in. Waiting for the first
+      // translation would also quarantine replacement text from the public view.
+      if (routeProtected && document.body) quarantineText(document.body);
       route = next;
       blocked = false;
     }
     const policy = readSitePolicy();
     const enabled = policy.enabled || manualSelection !== null;
     if (!enabled || policy.siteBlocked) showingOriginal = false;
-    routeProtected = enabled && (!routeAllowed(policy) || !documentAllowed());
+    routeProtected = !routeAllowed(policy) || !documentAllowed();
     const allowed = enabled && !routeProtected && !pageSuspended && !showingOriginal &&
       !dialog && !document.hidden && providerReady() && transport;
-    if (allowed && !observer) {
-      if (quarantineOnResume) {
-        // SPA navigation can leave the previous protected view in the document after the URL changes.
-        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-        for (let node = walker.nextNode(); node; node = walker.nextNode()) previousPageText.add(node);
-        quarantineOnResume = false;
-      }
-      begin();
-    }
+    if (allowed && !observer) begin();
     if (!allowed && (observer || active || timer !== undefined)) {
       stopTranslation(!enabled || policy.siteBlocked || !(showingOriginal || dialog || document.hidden));
     }
@@ -2309,7 +2319,11 @@
       rect.left < right && rect.top < bottom);
   }
 
-  function excluded(element, privacyCache = new WeakMap()) {
+  function privacyChecks() {
+    return { posts: new WeakMap(), blocks: new WeakMap() };
+  }
+
+  function excluded(element, { posts }) {
     const sidebarLabel = isLinuxDo ? element.closest(LINUX_DO_SIDEBAR_TARGETS) : null;
     const selectors = sidebarLabel?.matches(LINUX_DO_SIDEBAR_HEADING) ? EXCLUDED : EXCLUDED_WITH_BUTTONS;
     for (let ancestor = element; ancestor; ancestor = isBilibili ? ancestor.getRootNode().host : null) {
@@ -2325,8 +2339,8 @@
       const inThread = /^\/(?:r\/[^/]+\/)?comments\/[a-z0-9]+(?:\/|$)/i.test(location.pathname);
       if (!post && !inThread && (isMobileReddit || element.closest(REDDIT_COMMENT))) return true;
       while (post) {
-        if (!privacyCache.has(post)) privacyCache.set(post, adultMarked(post));
-        if (privacyCache.get(post)) return true;
+        if (!posts.has(post)) posts.set(post, adultMarked(post));
+        if (posts.get(post)) return true;
         post = post.parentElement?.closest(REDDIT_POST);
       }
     }
@@ -2355,10 +2369,28 @@
     return false;
   }
 
+  function sensitiveBlock(block, { blocks }) {
+    if (block.childNodes.length === 1 && block.firstChild.nodeType === Node.TEXT_NODE) return false;
+    if (blocks.has(block)) return blocks.get(block);
+    // Formatting can split a label, a value or even a single token. Check the
+    // original paragraph before viewport selection and batch limits split it.
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    const pieces = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const state = states.get(node);
+      pieces.push(state?.rendered === node.data ? state.original : node.data);
+    }
+    const sensitive = VISIBLE_SECRET.test(pieces.join("")) ||
+      (pieces.length > 1 && VISIBLE_SECRET.test(pieces.join(" ")));
+    blocks.set(block, sensitive);
+    return sensitive;
+  }
+
   function eligible(node, root, privacyCache) {
     const parent = node.parentElement;
     const match = parent && targetSelector(parent);
     if (!match || !root.isConnected || parent.closest(match) !== root || excluded(parent, privacyCache)) return false;
+    if (sensitiveBlock(parent.closest(TEXT_BLOCK) ?? root, privacyCache)) return false;
     if (is4chan && parent.closest(CHAN_POST_CONTEXT) !== root.closest(CHAN_POST_CONTEXT)) return false;
     const closedDetails = parent.closest("details:not([open])");
     if (closedDetails && !closedDetails.querySelector(":scope > summary")?.contains(parent)) return false;
@@ -2382,7 +2414,7 @@
   function renderGroup(group) {
     const nodes = new Map();
     const clipCache = new Map();
-    const privacyCache = new WeakMap();
+    const privacyCache = privacyChecks();
     for (const { node, state, part, root, start } of group.refs) {
       if (part.ready === null || part.output !== null || states.get(node) !== state ||
         node.data !== state.rendered || !eligible(node, root, privacyCache) ||
@@ -2406,7 +2438,7 @@
     const manualOnly = manualSelection && !readSitePolicy().enabled;
     const groups = [];
     const clipCache = new Map();
-    const privacyCache = new WeakMap();
+    const privacyCache = privacyChecks();
     let chars = 0;
     let count = 0;
     const now = Date.now();
@@ -2466,7 +2498,7 @@
     const apiKey = key;
     const requestRoute = route;
     const partsAllowed = () => {
-      const privacyCache = new WeakMap();
+      const privacyCache = privacyChecks();
       return groups.every(group => group.refs.every(({ node, root, state }) =>
         states.get(node) === state && node.data === state.rendered && eligible(node, root, privacyCache)));
     };
@@ -2756,7 +2788,7 @@
       const choices = Array.from(models, ([id, options]) => [id, modelDisplayLabel(id, options)]);
       const preferred = selected?.model;
       const id = models.has(preferred) ? preferred
-        : requireSelection ? "" : (models.has(defaultModel) ? defaultModel : choices[0]?.[0] ?? "");
+        : requireSelection || preferred === "" ? "" : (models.has(defaultModel) ? defaultModel : choices[0]?.[0] ?? "");
       if (!id) choices.unshift(["", models.size ? ui.selectModel : ui.noModels]);
       fillSelect(model, choices, id);
       model.disabled = Boolean(lookup) || models.size === 0;
@@ -2937,7 +2969,7 @@
       const custom = isCustomProvider();
       const baseUrl = normalizeBaseUrl(customUrlInput.value);
       const providerKey = readApiKey(provider.value, baseUrl);
-      const chosen = selectedModel();
+      let chosen = selectedModel();
       const readPaths = input => normalizeRules(input.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean));
       const allow = readPaths(allowedPaths);
       const deny = readPaths(blockedPaths);
@@ -2963,6 +2995,17 @@
         modelStatus.textContent = ui.baseUrlInvalid;
         customUrlInput.focus();
         return;
+      }
+      // The catalog can omit the saved model. A privacy-only change must still
+      // be possible without replacing the global model with a provider default.
+      if (!custom && !chosen.model) {
+        if (site.enabled || provider.value !== settings.provider) {
+          modelStatus.textContent = ui.needModelBeforeEnable;
+          model.focus();
+          return;
+        }
+        chosen = { model: settings.model, modelOptions: settings.modelOptions,
+          effort: settings.effort, speed: settings.speed };
       }
       if (site.enabled) {
         if (custom && !baseUrl) {
@@ -3045,6 +3088,7 @@
   });
   function updateSitePolicy() {
     stopTranslation();
+    if (readSitePolicy().enabled) blocked = false;
     refreshPage();
     registerMenus();
   }

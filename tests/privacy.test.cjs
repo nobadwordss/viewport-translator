@@ -166,7 +166,20 @@ async function browserTests() {
   };
   const waitRequest = tab => until(() => tab.requests.length > 0, "No request for eligible content");
 
-  function openUsagePanel(tab) {
+  function addShadowComment(doc, text) {
+    let parent = doc.querySelector("bili-comments");
+    for (const tag of ["bili-comment-thread-renderer", "bili-comment-renderer", "bili-rich-text"]) {
+      const next = doc.createElement(tag);
+      parent.attachShadow({ mode: "open" }).append(next);
+      parent = next;
+    }
+    const content = doc.createElement("p");
+    content.id = "contents";
+    content.textContent = text;
+    parent.attachShadow({ mode: "open" }).append(content);
+  }
+
+  function openSettings(tab) {
     let root;
     const prototype = tab.win.Element.prototype;
     const attachShadow = prototype.attachShadow;
@@ -175,6 +188,11 @@ async function browserTests() {
       return root;
     };
     try { tab.menu(/^Translator Settings$/); } finally { prototype.attachShadow = attachShadow; }
+    return root;
+  }
+
+  function openUsagePanel(tab) {
+    const root = openSettings(tab);
     const panel = Array.from(root.querySelectorAll("details")).find(el => el.querySelector("summary").textContent === "Token usage");
     panel.open = true;
     return panel;
@@ -217,6 +235,37 @@ async function browserTests() {
   }
 
   const cases = [
+    ["a manual retry resets exhausted visible parts during auto translation", async () => {
+      const tab = await open({ shared: storage([defaultKey, ["site-policy:example.test", site(true)]]) });
+      for (let i = 0; i < 2; i++) {
+        await until(() => tab.requests.length > i, "Missing automatic attempt");
+        tab.requests[i].details.onload({ status: 200, responseText: '{"status":"completed","output":[]}' });
+      }
+      await sleep(350);
+      assert(tab.requests.length === 2, "Unbounded automatic retries");
+      tab.menu(/^Translate Current View Once/);
+      await until(() => tab.requests.length === 3, "Explicit retry ignored the failed text");
+      complete(tab.requests[2]);
+      await until(() => tab.doc.querySelector("p").textContent === "Translated text", "Retry did not render");
+      assert(tab.shared.values.get("site-policy:example.test").enabled, "Retry disabled auto translation");
+    }],
+    ["re-enabling auto translation clears a hard error but respects Retry-After", async () => {
+      const tab = await open({ shared: storage([defaultKey, ["site-policy:example.test", site(true)]]) });
+      await waitRequest(tab);
+      tab.requests[0].details.onload({ status: 400, responseText: "{}" });
+      await sleep(300);
+      assert(tab.requests.length === 1, "A hard error retried without a user action");
+      tab.menu(/^Disable on/);
+      tab.menu(/^Enable on/);
+      await until(() => tab.requests.length === 2, "Re-enabling did not clear the previous failure");
+      rateLimit(tab.requests[1], "600");
+      await sleep(0);
+      tab.menu(/^Disable on/);
+      tab.menu(/^Enable on/);
+      tab.menu(/^Translate Current View Once/);
+      await sleep(350);
+      assert(tab.requests.length === 2, "Explicit retry bypassed the provider deadline");
+    }],
     ["manual menu on touch devices preserves existing auto translation", async () => {
       const shared = storage([defaultKey, ["site-policy:example.test", site(true)]]);
       const tab = await open({ shared, touch: true });
@@ -427,20 +476,25 @@ async function browserTests() {
       await waitRequest(safe);
       assert(safe.requests[0].details.data.includes("Board text sample"), "A worksafe board did not translate");
     }],
+    ["Bilibili isolates comments retained across a protected route before opt-in", async () => {
+      const tab = await open({
+        host: "www.bilibili.com", path: "/messages",
+        html: "<h1 class=video-title>Public video title</h1><bili-comments></bili-comments>",
+        setup: doc => addShadowComment(doc, "Previous shadow comment"),
+      });
+      tab.navigate("/video/BVfixture");
+      tab.doc.querySelector("h1").textContent = "New video title";
+      tab.menu(/^Translate Current View Once/);
+      await waitRequest(tab);
+      assert(inputGroups(tab.requests[0]).flatMap(g => g.parts).join("|") === "New video title",
+        "An existing shadow comment was sent after navigation");
+    }],
     ["Bilibili public views and Linux.do topic classification", async () => {
       const shared = storage([defaultKey, ["enabled-sites", ["bilibili.com", "m.bilibili.com", "linux.do"]]]);
       const desktop = await open({
         shared, host: "www.bilibili.com", path: "/video/BVfixture",
         html: "<h1 class=video-title>Public video title</h1><bili-comments></bili-comments>",
-        setup(doc) {
-          let parent = doc.querySelector("bili-comments");
-          for (const tag of ["bili-comment-thread-renderer", "bili-comment-renderer", "bili-rich-text"]) {
-            const next = doc.createElement(tag);
-            parent.attachShadow({ mode: "open" }).append(next);
-            parent = next;
-          }
-          parent.attachShadow({ mode: "open" }).innerHTML = "<p id=contents>Public shadow comment</p>";
-        },
+        setup: doc => addShadowComment(doc, "Public shadow comment"),
       });
       await waitRequest(desktop);
       assert(desktop.requests[0].details.data.includes("Public shadow comment"), "Bilibili shadow comments did not translate");
@@ -791,6 +845,23 @@ async function browserTests() {
       await until(() => tab.requests.length === 2, "Translation did not resume after editing");
       assert(inputGroups(tab.requests[1])[0].parts[0] === "Published text", "A draft was queued for later");
     }],
+    ["a translated subtree entering an editor restores originals and preserves user edits", async () => {
+      const tab = await open({ shared: storage([defaultKey, ["enabled-sites", ["example.test"]]]),
+        html: "<section><p>Original article</p><p>Other article</p></section>" });
+      await waitRequest(tab);
+      complete(tab.requests[0]);
+      const [first, second] = tab.doc.querySelectorAll("p");
+      await until(() => [first, second].every(p => p.textContent === "Translated text"), "Initial translation failed");
+      const section = tab.doc.querySelector("section");
+      section.contentEditable = "true";
+      second.firstChild.data = "Draft by the user";
+      await until(() => first.textContent === "Original article", "Inherited editability left a translation in the editor");
+      await sleep(300);
+      assert(second.textContent === "Draft by the user" && tab.requests.length === 1, "Draft changed or was queued");
+      section.contentEditable = "false";
+      await until(() => tab.requests.length === 2, "New public text was skipped when editing ended");
+      assert(inputGroups(tab.requests[1])[0].parts[0] === "Draft by the user", "The wrong text resumed");
+    }],
     ["disable locally aborts and disconnects", async () => {
       const tab = await open({ shared: storage([defaultKey, ["enabled-sites", ["example.test"]]]) });
       await waitRequest(tab);
@@ -824,6 +895,18 @@ async function browserTests() {
       await until(() => tab.requests.length === 2, "Public SPA route did not resume");
       assert(!tab.requests[1].details.data.includes("Private stale message text"), "Stale text crossed routes");
     }],
+    ["leaving a protected SPA view before first opt-in isolates only stale nodes", async () => {
+      for (const manual of [true, false]) {
+        const tab = await open({ path: "/messages", html: "<p>Previous message</p>" });
+        assert(!tab.watches.size, "Unapproved site attached observers");
+        tab.navigate("/news");
+        tab.doc.body.insertAdjacentHTML("beforeend", "<p>New public story</p>");
+        tab.menu(manual ? /^Translate Current View Once/ : /^Enable on/);
+        await waitRequest(tab);
+        assert(inputGroups(tab.requests[0]).flatMap(g => g.parts).join("|") === "New public story",
+          "The previous message escaped isolation or the replacement view was skipped");
+      }
+    }],
     ["SPA URL checked without a URL notification", async () => {
       const tab = await open({ shared: storage([defaultKey, ["enabled-sites", ["example.test"]]]) });
       tab.win.history.pushState(null, "", "/private-messages");
@@ -850,6 +933,19 @@ async function browserTests() {
       const queued = await open({ shared, path: "/queued" });
       shared.write("site-policy:example.test", site(false), { notifyTabs: false });
       await noSend(queued, "Queued batch used stale consent before the storage notification");
+    }],
+    ["formatted credentials stay out of manual and automatic requests", async () => {
+      for (const manual of [true, false]) {
+        const tab = await open({ shared: storage([defaultKey, ["site-policy:example.test", site(!manual)]]),
+          html: "<p><strong>Password:</strong> ExampleOnly</p><p>API <i>key</i>: <b>ExampleOnly</b></p>" +
+            "<p>Access token: <span>Exam</span><em>pleOnly</em></p><p>Public story</p>" });
+        if (manual) tab.menu(/^Translate Current View Once/);
+        await waitRequest(tab);
+        assert(inputGroups(tab.requests[0]).flatMap(g => g.parts).join("|") === "Public story",
+          "An inline credential reached the request");
+        tab.doc.querySelector("p:last-child").insertAdjacentHTML("afterbegin", "<strong>Password:</strong>");
+        await until(() => tab.requests[0].aborted, "A newly sensitive paragraph kept its active request");
+      }
     }],
     ["request data, input exclusions, and provider flags", async () => {
       const tab = await open({
@@ -925,17 +1021,76 @@ async function browserTests() {
       assert(local.requests[0].details.url === "http://localhost:11434/v1/chat/completions" &&
         !local.requests[0].details.headers.Authorization, "Custom endpoint was wrong or received a key for a different URL");
     }],
+    ["GPT-6.3 Astra offers supported options and sends low effort after catalog refresh", async () => {
+      const model = "gpt-6.3-astra";
+      const shared = storage([defaultKey, ["settings", { provider: "openai", model }]]);
+      const tab = await open({ shared });
+      const root = openSettings(tab);
+      const form = root.querySelector("form");
+      const values = select => Array.from(select.options, option => option.value);
+      const selects = Array.from(form.querySelectorAll("select"));
+      const models = selects.find(select => values(select).includes(model));
+      assert(models?.value === model, "Astra missing from the built-in list");
+      const catalog = tab.requests.find(call => call.details.url.endsWith("/models"));
+      catalog.details.onload({ status: 200, responseText: JSON.stringify({ data: [{ id: model }] }) });
+      await until(() => !models.disabled, "Catalog did not finish");
+      const effort = selects.find(select => values(select).includes("low"));
+      const speed = selects.find(select => values(select).includes("fast"));
+      assert(effort?.value === "low" && values(effort).join() === "default,low,medium,high,xhigh,max",
+        "Astra reasoning options or initial level are wrong");
+      assert(speed?.value === "standard" && values(speed).join() === "standard,fast", "Wrong Astra tiers");
+      form.requestSubmit();
+      await until(() => !form.isConnected, "Astra settings dialog did not finish closing");
+      tab.menu(/^Translate Current View Once/);
+      await until(() => tab.requests.length === 2, "Astra translation did not start");
+      const { url, data } = tab.requests[1].details;
+      const body = JSON.parse(data);
+      assert(url === "https://api.openai.com/v1/responses" && body.model === model &&
+        body.reasoning?.effort === "low" && body.service_tier === "default" && body.store === false,
+        "Astra request lost the selected options");
+      complete(tab.requests[1]);
+      await until(() => tab.doc.querySelector("p").textContent === "Translated text", "Astra response did not render");
+    }],
+    ["Astra upgrades inferred options while preserving explicit API defaults", async () => {
+      const model = "gpt-6.3-astra";
+      for (const inferred of [true, false]) {
+        const settings = { provider: "openai", model, effort: "default", speed: "ultrafast",
+          modelOptions: { provider: "openai", model, effort: inferred ? [] : ["low"], speeds: ["ultrafast"] } };
+        const tab = await open({ shared: storage([defaultKey, ["settings", settings], ["enabled-sites", ["example.test"]]]) });
+        await waitRequest(tab);
+        const body = JSON.parse(tab.requests[0].details.data);
+        assert(body.model === model && body.service_tier === "default" &&
+          (inferred ? body.reasoning?.effort === "low" : !Object.hasOwn(body, "reasoning")),
+          "Astra migration lost the user's preference or reused unsupported options");
+      }
+    }],
+    ["a missing catalog model cannot silently replace a global choice on a disabled site", async () => {
+      const settings = { provider: "openai", model: "gpt-6.2-sol", effort: "high", speed: "fast" };
+      const shared = storage([defaultKey, ["settings", settings]]);
+      const tab = await open({ shared });
+      const root = openSettings(tab);
+      const form = root.querySelector("form");
+      const catalog = tab.requests.find(call => call.details.url.endsWith("/models"));
+      catalog.details.onload({ status: 200, responseText: JSON.stringify({ data: [{ id: "gpt-6-luna" }] }) });
+      await until(() => !form.querySelector("button[type=submit]").disabled, "Catalog did not finish");
+      const enable = form.querySelector("input[type=checkbox]");
+      enable.checked = true;
+      form.requestSubmit();
+      assert(root.querySelector("dialog").open && !shared.values.get("site-policy:example.test")?.enabled,
+        "A site was enabled without an explicit model choice");
+      enable.checked = false;
+      form.querySelector("textarea").value = "/articles";
+      form.requestSubmit();
+      const saved = shared.values.get("settings");
+      assert(saved.model === settings.model && saved.effort === settings.effort && saved.speed === settings.speed,
+        "A missing model overwrote the previous settings");
+      assert(shared.values.get("site-policy:example.test")?.allow[0] === "/articles",
+        "An unavailable model blocked privacy changes");
+    }],
     ["newer OpenAI generations from the model list can be selected and used", async () => {
       const shared = storage();
       const tab = await open({ shared });
-      let settingsRoot;
-      const prototype = tab.win.Element.prototype;
-      const attachShadow = prototype.attachShadow;
-      prototype.attachShadow = function (options) {
-        settingsRoot = attachShadow.call(this, options);
-        return settingsRoot;
-      };
-      try { tab.menu(/^Translator Settings$/); } finally { prototype.attachShadow = attachShadow; }
+      const settingsRoot = openSettings(tab);
       const isCatalog = call => call.details.url === "https://api.openai.com/v1/models";
       await until(() => tab.requests.some(isCatalog), "The settings dialog did not load the model list");
       const catalog = tab.requests.find(isCatalog);
@@ -980,14 +1135,7 @@ async function browserTests() {
       const initial = { provider: "custom", customBaseUrl: "https://first.test/v1", model: "fixture" };
       const shared = storage([["settings", initial]]);
       const tab = await open({ shared });
-      let settingsRoot;
-      const prototype = tab.win.Element.prototype;
-      const attachShadow = prototype.attachShadow;
-      prototype.attachShadow = function (options) {
-        settingsRoot = attachShadow.call(this, options);
-        return settingsRoot;
-      };
-      try { tab.menu(/^Translator Settings$/); } finally { prototype.attachShadow = attachShadow; }
+      const settingsRoot = openSettings(tab);
       const form = settingsRoot.querySelector("form");
       const latest = { ...initial, customBaseUrl: "https://second.test/v1" };
       shared.write("settings", latest);
@@ -1237,7 +1385,7 @@ async function browserTests() {
   return { count: cases.length, failures };
 }
 
-test("privacy regression suite in Firefox", { timeout: 60_000 }, async t => {
+test("privacy regression suite in Firefox", { timeout: 90_000 }, async t => {
   const profile = mkdtempSync(join(tmpdir(), "viewport-translator-firefox-"));
   writeFileSync(join(profile, "user.js"), [
     'user_pref("app.update.auto", false);',
