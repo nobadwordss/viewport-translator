@@ -183,7 +183,19 @@ async function browserTests() {
     parent.attachShadow({ mode: "open" }).append(content);
   }
 
-  function openSettings(tab) {
+  const clicks = new WeakMap();
+  function press(button) {
+    assert(button && !button.disabled && clicks.has(button), "Action unavailable");
+    clicks.get(button)({ isTrusted: true });
+  }
+
+  function openSettings(tab, menu = /^Translator Settings$/) {
+    const buttons = tab.win.HTMLButtonElement.prototype;
+    const add = buttons.addEventListener;
+    buttons.addEventListener = function (type, handler, ...args) {
+      if (type === "click") clicks.set(this, handler);
+      return add.call(this, type, handler, ...args);
+    };
     let root;
     const prototype = tab.win.Element.prototype;
     const attachShadow = prototype.attachShadow;
@@ -191,15 +203,17 @@ async function browserTests() {
       root = attachShadow.call(this, options);
       return root;
     };
-    try { tab.menu(/^Translator Settings$/); } finally { prototype.attachShadow = attachShadow; }
+    try { tab.menu(menu); } finally {
+      prototype.attachShadow = attachShadow;
+      buttons.addEventListener = add;
+    }
     return root;
   }
 
   function openUsagePanel(tab) {
     const root = openSettings(tab);
-    const panel = Array.from(root.querySelectorAll("details")).find(el => el.querySelector("summary").textContent === "Token usage");
-    panel.open = true;
-    return panel;
+    root.querySelector('[data-tab="usage"]').click();
+    return root.querySelector("#usage");
   }
 
   // Freeze only the fixture window after its first request. The test runner keeps real time.
@@ -239,6 +253,201 @@ async function browserTests() {
   }
 
   const cases = [
+    ["tab navigation is accessible, responsive and offline until API setup", async () => {
+      const tab = await open({ touch: true });
+      tab.win.frameElement.width = 360;
+      tab.win.frameElement.height = 540;
+      const root = openSettings(tab);
+      const panel = root.querySelector("dialog");
+      const tabs = root.querySelectorAll('[role="tab"]');
+      const selected = () => root.querySelector('[aria-selected="true"]');
+      assert(tabs.length === 6 && selected() === tabs[0] && panel.hasAttribute("data-touch"), "Mobile tabs missing");
+      tabs[0].dispatchEvent(new tab.win.KeyboardEvent("keydown", { key: "End" }));
+      assert(selected() === tabs[5] && root.activeElement === tabs[5], "Tab keyboard focus did not follow selection");
+      for (const index of [2, 3, 4, 5, 0]) {
+        tabs[index].click();
+        const page = root.getElementById(tabs[index].getAttribute("aria-controls"));
+        assert(!page.hidden && page.scrollWidth <= page.clientWidth + 1 && panel.scrollWidth <= panel.clientWidth + 1,
+          "Horizontal overflow in " + page.id);
+        assert(root.querySelectorAll('[role="tabpanel"]:not([hidden])').length === 1, "Multiple active panels");
+      }
+      assert(!tab.requests.length, "Opening a non-API tab made a request");
+      tabs[1].click();
+      await waitRequest(tab);
+      tab.requests[0].details.onload({ status: 200, responseText: '{"data":[{"id":"gpt-6-luna"}]}' });
+      const check = Array.from(root.querySelectorAll("button")).find(button => button.textContent === "Test connection");
+      await until(() => !check.disabled, "Connection test stayed disabled");
+      press(check);
+      const test = tab.requests[1].details;
+      assert(test.method === "GET" && test.url.endsWith("/models") && test.data === undefined, "Test sent page text");
+      test.onload({ status: 200, responseText: '{"data":[]}' });
+      await until(() => root.textContent.includes("Model catalog reachable"), "No connection result");
+    }],
+    ["mobile site switches stay usable with long hostnames and update the ChatGPT option", async () => {
+      const host = "very-long-site-name-for-layout-testing.example.test";
+      const tab = await open({ touch: true, host });
+      tab.win.frameElement.width = 320;
+      const root = openSettings(tab);
+      const general = root.querySelector("#general");
+      const toggle = general.querySelector('[role="switch"]');
+      const chat = Array.from(general.querySelectorAll("button")).find(button => button.textContent.includes("ChatGPT"));
+      assert(toggle.getAttribute("aria-label").includes(host) && !toggle.checked && !chat.disabled, "Incorrect initial site settings");
+      toggle.click();
+      assert(toggle.checked && chat.disabled && chat.textContent.includes("Turn off automatic translation"),
+        "ChatGPT option did not explain why it is unavailable");
+      assert(general.scrollWidth <= general.clientWidth + 1 && toggle.getBoundingClientRect().width >= 18,
+        "Long hostname displaced the switch");
+      toggle.click();
+      assert(!chat.disabled && !tab.requests.length && !tab.shared.values.has("site-policy:" + host),
+        "A preview of the switch changed saved consent or requested translation");
+    }],
+    ["shortcut conflicts focus the right tab, disabled bindings and custom keys persist", async () => {
+      let keydown;
+      const tab = await open({ setup(doc) {
+        const win = doc.defaultView;
+        const add = win.addEventListener.bind(win);
+        win.addEventListener = (type, handler, ...args) => {
+          if (type === "keydown") keydown = handler;
+          return add(type, handler, ...args);
+        };
+      } });
+      const root = openSettings(tab);
+      const form = root.querySelector("form");
+      const [once, original] = root.querySelectorAll("#keys select");
+      once.value = original.value;
+      form.requestSubmit();
+      assert(!root.querySelector("#keys").hidden && root.querySelector("dialog").open, "Duplicate shortcuts accepted");
+      original.value = "";
+      once.value = "Alt+Shift+L";
+      form.requestSubmit();
+      await until(() => !form.isConnected, "Keys did not save");
+      const key = { isTrusted: true, altKey: true, composedPath: () => [tab.doc.body], preventDefault() {} };
+      keydown({ ...key, code: "KeyY" });
+      assert(!tab.requests.length && tab.shared.values.get("settings").shortcuts.original === "", "Old shortcut persisted");
+      keydown({ ...key, code: "KeyL", shiftKey: true });
+      await waitRequest(tab);
+    }],
+    ["site list revocations respect Save, retain path exclusions and override legacy entries", async () => {
+      const shared = storage([["enabled-sites", ["legacy.test"]], ["site-block:blocked.test", true],
+        ["site-policy:other.test", site(true, ["/docs"], ["/private"])]]);
+      const tab = await open({ shared });
+      const root = openSettings(tab);
+      root.querySelector('[data-tab="sites"]').click();
+      const list = root.querySelector("#sites .list");
+      const boxes = list.querySelectorAll("input");
+      assert(boxes.length === 3, "Missing saved sites");
+      for (const box of boxes) box.click();
+      const filter = root.querySelector("input[type=search]");
+      filter.value = "legacy";
+      filter.dispatchEvent(new tab.win.Event("input"));
+      assert(list.children.length === 1 && !list.querySelector("input").checked, "Site search lost staged changes");
+      assert(shared.values.get("site-policy:other.test").enabled, "A change was applied before saving");
+      root.querySelector("form").requestSubmit();
+      await until(() => !root.host.isConnected, "Site changes did not save");
+      assert(!shared.values.get("site-policy:legacy.test").enabled && !shared.values.get("site-block:blocked.test") &&
+        !shared.values.get("site-policy:other.test").enabled && shared.values.get("site-policy:other.test").deny[0] === "/private",
+        "Saved revocations changed path rules or retained access");
+    }],
+    ["the first-run ChatGPT action uses the saved target and never starts API setup", async () => {
+      const tab = await open({ shared: storage([]) });
+      const root = openSettings(tab);
+      const select = root.querySelector("#general select");
+      select.value = "ko";
+      const button = Array.from(root.querySelectorAll("#general button")).find(el => el.textContent.includes("ChatGPT"));
+      let handoff;
+      const prototype = tab.win.Element.prototype;
+      const attach = prototype.attachShadow;
+      prototype.attachShadow = function (options) {
+        handoff = attach.call(this, options);
+        return handoff;
+      };
+      press(button);
+      await until(() => handoff?.querySelector("textarea")?.value.includes("한국어 (ko)"), "Setup did not open the saved language");
+      assert(!tab.requests.length && !tab.shared.values.has("site-policy:example.test"), "Setup opted in or connected to the API");
+      handoff.querySelector("dialog").close();
+      await until(() => !handoff.host.isConnected, "Chat dialog did not close");
+      assert(!tab.watches.size && !tab.requests.length, "Cancelled preview retained tracking");
+    }],
+    ["a stale site list cannot overwrite a newer path policy", async () => {
+      const shared = storage([["site-policy:other.test", site(true)]]);
+      const tab = await open({ shared });
+      const root = openSettings(tab);
+      root.querySelector('[data-tab="sites"]').click();
+      root.querySelector("#sites .list input").click();
+      shared.write("site-policy:other.test", site(true, [], ["/account"]));
+      root.querySelector("form").requestSubmit();
+      assert(root.querySelector("dialog").open && shared.values.get("site-policy:other.test").enabled &&
+        root.querySelector("footer").textContent.includes("another tab"), "Stale list overwrote updated site permissions");
+    }],
+    ["API setup can be interrupted without freezing unrelated settings", async () => {
+      const tab = await open();
+      const root = openSettings(tab);
+      root.querySelector('[data-tab="api"]').click();
+      await waitRequest(tab);
+      root.querySelector('[data-tab="privacy"]').click();
+      assert(tab.requests[0].aborted && !root.querySelector("button[type=submit]").disabled, "Switching tabs left Save locked");
+      root.querySelector("#sites textarea").value = "invalid";
+      root.querySelector("form").requestSubmit();
+      assert(!root.querySelector("#sites").hidden && root.querySelector("footer").textContent.includes("paths"),
+        "Invalid path did not reveal its tab and error");
+    }],
+    ["ChatGPT round trip needs no key, rejects mismatched replies and preserves inline markup", async () => {
+      const tab = await open({ shared: storage([]), html: "<p>First <em>link</em> here</p><p data-private>Do not send</p>" +
+        "<p style='margin-top:1200px'>Outside view</p>" });
+      const root = openSettings(tab, /^Translate with ChatGPT/);
+      const preview = root.querySelector("textarea");
+      const prompt = preview.value;
+      const ticket = /"request":"([0-9a-f]+)"/.exec(prompt)[1];
+      assert(!prompt.includes("Do not send") && !prompt.includes("Outside view") && !prompt.includes("example.test"),
+        "ChatGPT prompt included excluded text");
+      assert(root.querySelector("a").href === "https://chatgpt.com/" && root.querySelector("a").rel.includes("noreferrer"),
+        "Text or a referrer could leak through the link");
+      let copied;
+      Object.defineProperty(tab.win.navigator, "clipboard", { value: { writeText(text) { copied = text; } } });
+      const copy = root.querySelector(".handoff button");
+      copy.click();
+      assert(!copied, "An untrusted click copied the prompt");
+      press(copy);
+      assert(copied === prompt, "Copy did not match the preview");
+      const apply = root.querySelector("button.primary");
+      const translations = [{ id: 0, parts: ["One", "<b>text</b>", "end"] }];
+      tab.win.prompt = () => JSON.stringify({ request: "wrong", translations });
+      press(apply);
+      assert(root.querySelector("dialog").open && root.textContent.includes("validate"), "Unrelated reply accepted");
+      tab.win.prompt = () => JSON.stringify({ request: ticket, translations: [{ id: 0, parts: ["incomplete"] }] });
+      press(apply);
+      assert(root.querySelector("dialog").open, "Partial reply accepted");
+      tab.win.prompt = () => JSON.stringify({ request: ticket, translations });
+      press(apply);
+      const em = tab.doc.querySelector("em");
+      await until(() => em.textContent === "<b>text</b>", "ChatGPT answer not applied");
+      assert(!em.querySelector("b") && !tab.shared.values.size && !tab.requests.length, "Imported HTML, persisted text or sent a request");
+      tab.menu(/^Show Original Text/);
+      assert(em.textContent === "link", "Original text not restored");
+      tab.menu(/^Show Translated Text/);
+      await until(() => em.textContent === "<b>text</b>", "Imported view not restored");
+      tab.doc.querySelector("p").firstChild.data = "edited";
+      await until(() => em.textContent === "link", "Changed context kept an imported word");
+      assert(!tab.requests.length, "Import fell through to API translation");
+    }],
+    ["ChatGPT blocks private routes, stale snapshots and revoked consent", async () => {
+      for (const path of ["/login", "/messages/123"]) {
+        const tab = await open({ path, shared: storage([]) });
+        const root = openSettings(tab, /^Translate with ChatGPT/);
+        assert(!root.querySelector("textarea") && !tab.watches.size, "Protected chat export");
+      }
+      for (const change of ["edit", "block", "navigate"]) {
+        const tab = await open();
+        const root = openSettings(tab, /^Translate with ChatGPT/);
+        if (change === "edit") tab.doc.querySelector("p").textContent = "Different";
+        if (change === "block") tab.shared.write("site-block:example.test", true, { notifyTabs: false });
+        if (change === "navigate") tab.navigate("/different");
+        let asked = false;
+        tab.win.prompt = () => { asked = true; };
+        press(root.querySelector("button.primary"));
+        assert(!asked && root.textContent.includes("changed") && !tab.requests.length, "Stale request allowed after " + change);
+      }
+    }],
     ["target language filtering keeps mixed inline context and does not consume the batch", async () => {
       const shared = storage([defaultKey, ["settings", { language: "ko" }]]);
       const tab = await open({ shared, html: "<style>p{font:8px/9px sans-serif;margin:0}</style>" +
@@ -366,21 +575,13 @@ async function browserTests() {
       const other = await open({ shared, html });
       await until(() => rendered(other), "Disk hits missing");
       assert(other.requests.length === 0, "Cache reuse sent another request");
-      let reset;
-      const prototype = other.win.HTMLButtonElement.prototype;
-      const add = prototype.addEventListener;
-      prototype.addEventListener = function (type, handler, ...args) {
-        if (type === "click" && this.textContent === "Reset usage") reset = handler;
-        return add.call(this, type, handler, ...args);
-      };
       const panel = openUsagePanel(other);
-      prototype.addEventListener = add;
       await until(() => panel.textContent.includes("Cache hits 66.7%"), "Incorrect cache rate for 4/6 displayed pieces");
       assert(!panel.textContent.includes("2001-01-01") &&
         panel.textContent.includes("1 request · 120 input · 30 output tokens · Cache hits"), "Daily totals are incorrect");
       panel.querySelector("button").click();
       assert(panel.textContent.includes("Cache hits 66.7%"), "Synthetic click reset counters");
-      reset({ isTrusted: true });
+      press(panel.querySelector("button"));
       assert(!panel.textContent.includes("Cache hits") && !panel.textContent.includes("120 input"), "Reset retained daily data");
       assert(!Array.from(shared.values.keys()).some(key => key.startsWith("token-usage:")), "Reset left writer records");
     }],
@@ -1270,6 +1471,7 @@ async function browserTests() {
         const shared = storage([["settings", { provider, model: first }], ["api-key:" + provider, "fixture-key"]]);
         const tab = await open({ shared });
         const form = openSettings(tab).querySelector("form");
+        form.querySelector('[data-tab="api"]').click();
         for (const [index, page] of pages.entries()) {
           await until(() => tab.requests.length > index, "Missing catalog page for " + provider);
           const { details } = tab.requests[index];
@@ -1312,6 +1514,7 @@ async function browserTests() {
       const shared = storage([defaultKey, ["settings", { provider: "openai", model }]]);
       const tab = await open({ shared });
       const root = openSettings(tab);
+      root.querySelector('[data-tab="api"]').click();
       const form = root.querySelector("form");
       const values = select => Array.from(select.options, option => option.value);
       const selects = Array.from(form.querySelectorAll("select"));
@@ -1355,6 +1558,7 @@ async function browserTests() {
       const shared = storage([defaultKey, ["settings", settings]]);
       const tab = await open({ shared });
       const root = openSettings(tab);
+      root.querySelector('[data-tab="api"]').click();
       const form = root.querySelector("form");
       const catalog = tab.requests.find(call => call.details.url.endsWith("/models"));
       catalog.details.onload({ status: 200, responseText: JSON.stringify({ data: [{ id: "gpt-6-luna" }] }) });
@@ -1377,6 +1581,7 @@ async function browserTests() {
       const shared = storage();
       const tab = await open({ shared });
       const settingsRoot = openSettings(tab);
+      settingsRoot.querySelector('[data-tab="api"]').click();
       const isCatalog = call => call.details.url === "https://api.openai.com/v1/models";
       await until(() => tab.requests.some(isCatalog), "The settings dialog did not load the model list");
       const catalog = tab.requests.find(isCatalog);
@@ -1729,7 +1934,7 @@ async function browserTests() {
       const before = openUsagePanel(tab);
       await until(() => before.textContent.includes("Other models: 1 request · 100 input · 80 output tokens"),
         "Overflow usage was lost");
-      assert(before.querySelectorAll("div > p:not(.hint)").length === 41, "Wrong number of individual models and overflow rows");
+      assert(before.querySelectorAll(".usage-lines > p:not(.hint)").length === 41, "Wrong number of individual models and overflow rows");
       shared.write("token-usage", { generation: "b".repeat(32), since: Date.now() });
       const fresh = await open({ shared });
       await waitRequest(fresh);

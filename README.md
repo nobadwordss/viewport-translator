@@ -6,6 +6,7 @@
 
 As you scroll, the text that comes into view is replaced with a translation. The model reads neighboring pieces of a paragraph together, including words inside links and emphasis. Translation is off on every site until you turn it on.
 
+- **ChatGPT without an API key.** Review the request, copy it into ChatGPT and apply the reply on the original page.
 - **Manual or automatic.** Press **Alt+Y** to translate the current view once without enabling auto-translate.
 - **As you scroll.** When part of a text segment comes into view, the script sends the segment for translation. It can include words just outside the viewport.
 - **Your model, your key.** OpenAI, Anthropic, Gemini, xAI, DeepSeek, or any OpenAI-compatible endpoint, including local models.
@@ -17,7 +18,7 @@ On Greasy Fork the script is listed as **Visible Text Translator**.
 ## Install and use
 
 1. Install the latest [Tampermonkey](https://www.tampermonkey.net/) and [install the userscript from Greasy Fork](https://greasyfork.org/en/scripts/606658-visible-text-translator).
-2. Open **Translator Settings** from Tampermonkey's menu. Choose a target language, provider and model. Use **Set API Key…** when your provider requires a key. Enter it in the browser prompt, which displays the input as you type.
+2. Open **Translator Settings → General** and choose your target language. For manual ChatGPT translation, follow the steps below. For API translation, choose a provider and model under **API & models**. Use **Set API Key…** when your provider requires a key. Enter it in the browser prompt, which displays the input as you type.
 3. Save your settings, then press **Alt+Y** (or choose **Translate Current View Once** from the userscript menu) to translate the current view without enabling auto-translate. Scrolling or newly added text requires another manual action. For automatic translation as you scroll, check **Enable auto-translate on this site** or use **Alt+Shift+T**. **Alt+T** switches between original and translated text in either mode; showing the original cancels work in progress. Manual translation does not change saved site settings, does not carry over to another page, and respects all site/path blocks and privacy exclusions. If auto-translate is already on, a manual action leaves it on.
 
 If the page edits part of a translated paragraph, the script restores the original wording of the surrounding pieces so a link or emphasized word keeps its meaning in context. Auto-translate requests the updated paragraph when visible. In manual mode, press **Alt+Y** again to translate the change. Once a manual translation finishes, the script stops looking for new text and watches the selected blocks for edits.
@@ -26,13 +27,28 @@ Firefox users can also use the current version of [Violentmonkey](https://addons
 
 The interface follows your browser's language preferences, with English as the fallback. Settings also offer English, Korean, Japanese, Simplified Chinese and Traditional Chinese. The target language is a separate setting.
 
+## Use ChatGPT without an API key
+
+1. Keep automatic translation off for this site. Choose **Save & translate with ChatGPT** in General, or **Translate with ChatGPT…** in the userscript menu.
+2. Check the preview for anything you do not want to share. Choose **Copy request** and **Open ChatGPT**. Paste and send the request in a new chat. If clipboard access is unavailable, copy the preview manually.
+3. Copy the entire JSON reply. Return to the original tab without scrolling or reloading, choose **Apply reply** and paste into the browser prompt. **Alt+T** toggles the original text. Start again if the view changes.
+
+This manual workflow does not sign you in, read your ChatGPT session or send page text automatically. The prompt is on your clipboard and subject to ChatGPT's data settings once you send it. The script checks the request ID, piece counts, visibility and current permissions. Imported translations are kept in the tab only and excluded from API caches and usage totals.
+
+## Settings
+
+- **General** controls languages and automatic translation for the current site. **Sites** manages path rules and lets you search and revoke saved permissions or blocks. Save to apply changes. Removing a block can reactivate a previous permission.
+- **API & models** loads the catalog for the selected built-in provider when you open this tab with a key. **Test connection** checks the model list without sending page content. It does not verify translation access or billing. API key edits take effect immediately.
+- **Privacy** controls the persistent cache. **Usage** shows token and cache statistics. Clearing the cache or resetting usage takes effect immediately.
+- **Shortcuts** lets you reassign or disable the three default shortcuts. Choose Alt or Alt+Shift with a letter. Some combinations may be reserved by your browser or operating system. Arrow keys, Home and End move between settings tabs.
+
 ## What does it cost?
 
 Your provider sets the price, and the script adds no fee. Each request includes up to 2,800 characters of selected source text, plus translation instructions and JSON formatting. The tab cache and optional persistent cache both check the order of the selected pieces and the original text they came from. Matching translations can still appear while the provider is rate limiting new requests. The default OpenAI model is `gpt-6-luna`, a low-cost option.
 
 Long text is split into segments of up to 460 characters, preferring nearby sentence endings. Repeated groups with identical pieces and source context are sent only once per batch. For Korean and Japanese targets, a local check skips Hangul-only groups and Japanese groups with kana, respectively. Mixed Korean and English, Han-only text and other ambiguous cases remain eligible. Other target languages keep the existing behavior.
 
-To see what your own reading uses, open **Translator Settings → Token usage**. It counts completed translation responses that report token usage, including ones whose translation could not be applied. The panel combines counts across tabs, shows up to 40 models individually and groups the rest under **Other models**. Each page that records usage keeps its own counters in userscript storage until you choose **Reset usage**.
+To see what your own reading uses, open **Translator Settings → Usage**. It counts completed translation responses that report token usage, including ones whose translation could not be applied. The panel combines counts across tabs, shows up to 40 models individually and groups the rest under **Other models**. Each page that records usage keeps its own counters in userscript storage until you choose **Reset usage**.
 
 **Last 7 days** shows active days in local time starting with v0.7.1. The daily cache hit rate is the share of displayed text pieces served from memory or persistent storage. Copies of a fresh result within the same batch count as fresh. A dash means no pieces were displayed that day. **Reset usage** clears both daily and cumulative figures.
 
@@ -90,6 +106,7 @@ Report bugs through [GitHub Issues](https://github.com/nobadwordss/viewport-tran
 
 스크롤해서 화면에 들어온 텍스트를 번역문으로 바꿉니다. LLM은 링크나 강조 표시 안의 단어도 같은 문단의 인접한 텍스트와 함께 읽습니다. 처음에는 모든 사이트에서 번역이 꺼져 있습니다.
 
+- **API 키 없이 ChatGPT로 번역.** 요청을 확인하고 ChatGPT에 직접 복사한 뒤 답변을 원래 화면에 적용할 수 있습니다.
 - **수동 또는 자동 번역.** **Alt+Y**로 자동 번역을 켜지 않고 현재 화면을 한 번 번역할 수 있습니다.
 - **스크롤에 맞춰 번역합니다.** 텍스트 조각의 일부가 화면에 들어오면 해당 조각을 번역하므로 화면 밖의 인접한 단어도 함께 전송될 수 있습니다.
 - **내 모델, 내 키.** OpenAI, Anthropic, Gemini, xAI, DeepSeek와 로컬 모델을 포함한 OpenAI 호환 API를 쓸 수 있습니다.
@@ -101,7 +118,7 @@ Greasy Fork에는 **화면 텍스트 번역기(Visible Text Translator)**라는 
 ### 설치와 사용
 
 1. 최신 [Tampermonkey](https://www.tampermonkey.net/)를 설치한 뒤 [Greasy Fork에서 유저스크립트를 설치](https://greasyfork.org/ko/scripts/606658-visible-text-translator)합니다.
-2. Tampermonkey 메뉴에서 **화면 번역 설정**을 열고 번역 언어, 제공자, 모델을 선택합니다. 키가 필요한 제공자는 **API 키 설정…**을 눌러 브라우저 대화상자에 입력합니다. 입력하는 키는 대화상자에 표시됩니다.
+2. Tampermonkey 메뉴에서 **화면 번역 설정 → 일반**을 열고 번역 언어를 선택합니다. ChatGPT를 이용하려면 아래의 수동 번역 안내를 따르세요. API를 이용하려면 **API 및 모델**에서 제공자와 모델을 선택합니다. 키가 필요한 제공자는 **API 키 설정…**을 눌러 브라우저 대화상자에 입력합니다. 입력하는 키는 대화상자에 표시됩니다.
 3. 설정을 저장한 뒤 **Alt+Y**를 누르거나 유저스크립트 메뉴에서 **현재 화면 한 번 번역**을 선택하면, 자동 번역을 켜지 않고 현재 화면만 번역합니다. 스크롤한 뒤나 새로 추가된 텍스트를 번역하려면 다시 실행하세요. 스크롤에 따라 계속 번역하려면 **이 사이트에서 자동 번역 켜기**를 선택하거나 **Alt+Shift+T**를 누릅니다. **Alt+T**는 두 방식 모두에서 원문·번역문을 전환하며, 원문 보기 중에는 진행 중이던 번역을 취소합니다. 수동 번역은 저장된 사이트 설정을 바꾸거나 다른 페이지로 이어지지 않으며, 사이트·경로 차단과 개인정보 보호 제외 규칙을 그대로 따릅니다. 이미 자동 번역을 켜 둔 경우에는 수동 실행 후에도 자동 번역이 유지됩니다.
 
 웹사이트가 번역된 문단의 일부를 바꾸면 링크나 강조된 단어가 이전 문맥의 번역으로 남지 않도록 해당 문단을 원문으로 되돌립니다. 자동 번역은 화면에 보이는 수정된 문단을 다시 번역합니다. 수동 번역에서는 **Alt+Y**를 다시 누르세요. 수동 번역이 끝나면 새 번역 대상 탐색을 멈추고 선택한 문단의 편집 여부를 감시합니다.
@@ -110,13 +127,28 @@ Firefox에서는 권한이 있는 콘텐츠 스크립트로 요청을 보낼 수
 
 설정 화면의 언어는 브라우저 설정을 따르며, 지원하지 않는 언어는 영어로 표시합니다. 설정에서 영어, 한국어, 일본어, 중국어 간체·번체 중 하나를 직접 고를 수도 있습니다. 번역 언어는 따로 설정합니다.
 
+### API 키 없이 ChatGPT로 번역하기
+
+1. 현재 사이트의 자동 번역을 끄고 **일반 → 저장 후 ChatGPT로 번역** 또는 유저스크립트 메뉴의 **ChatGPT로 번역…**을 선택합니다.
+2. 미리보기에서 공유해도 되는 내용인지 확인합니다. **요청 복사 → ChatGPT 열기**를 누르고 새 대화에 붙여넣어 전송합니다. 클립보드 접근이 제한된 환경에서는 미리보기 내용을 직접 복사하세요.
+3. JSON 답변 전체를 복사합니다. 원래 탭에서 스크롤하거나 새로고침하지 않고 **답변 적용**을 눌러 브라우저 대화상자에 붙여넣습니다. **Alt+T**로 원문을 다시 볼 수 있습니다. 화면 내용이 바뀌었다면 처음부터 다시 실행하세요.
+
+이 수동 방식은 ChatGPT에 자동 로그인하거나 로그인 세션을 읽지 않으며 페이지 내용을 자동으로 전송하지 않습니다. 복사한 요청은 클립보드에 남을 수 있으며, 전송한 내용에는 ChatGPT의 데이터 설정이 적용됩니다. 스크립트는 요청 식별자와 조각 수, 현재 화면과 번역 허용 여부를 다시 확인합니다. 가져온 번역은 현재 탭에서만 유지하며 API 캐시와 사용량 집계에서 제외합니다.
+
+### 설정 안내
+
+- **일반**에서 번역 언어, UI 언어와 현재 사이트의 자동 번역을 설정합니다. **사이트 관리**에서는 경로 규칙을 편집하고 다른 사이트의 자동 번역 권한이나 차단을 검색해 해제할 수 있습니다. 저장해야 반영되며, 차단을 해제하면 이전에 허용했던 자동 번역이 다시 켜질 수 있습니다.
+- **API 및 모델** 탭을 열면 키가 저장된 기본 제공자의 모델 목록을 조회합니다. **연결 테스트**는 페이지 본문을 보내지 않고 모델 목록 조회만 확인합니다. 번역 권한이나 결제 가능 여부는 확인하지 않습니다. API 키 변경은 즉시 반영됩니다.
+- **개인정보**에서 영구 캐시를 설정하고 **사용량**에서 토큰과 캐시 통계를 확인합니다. 캐시 삭제와 사용량 초기화는 즉시 반영됩니다.
+- **단축키**에서 기본 단축키 세 개를 각각 변경하거나 끌 수 있습니다. Alt 또는 Alt+Shift와 알파벳을 조합하며 브라우저나 운영체제의 예약 단축키와 충돌할 수 있습니다. 설정 탭 사이에서는 방향키와 Home, End로 이동할 수 있습니다.
+
 ### 비용은 얼마나 드나요?
 
 요금은 제공자가 정하며 스크립트의 추가 요금은 없습니다. 요청 한 건에는 선택된 원문 최대 2,800자와 번역 지시문, JSON 형식 정보가 함께 들어갑니다. 탭 메모리 캐시와 선택적으로 사용하는 영구 캐시는 모두 번역할 조각의 순서와 해당 조각이 속한 원문을 확인합니다. API 요청 제한으로 대기하는 동안에도 일치하는 캐시가 있으면 번역문을 표시합니다. OpenAI의 기본 모델은 저가형인 `gpt-6-luna`입니다.
 
 긴 글은 문장 끝을 우선해 최대 460자씩 나눕니다. 같은 요청 안에서 조각 순서와 원문 문맥이 모두 같은 문단은 한 번만 전송합니다. 한국어로 번역할 때는 한글로만 쓰인 문단을, 일본어로 번역할 때는 가나가 포함된 일본어 문단을 로컬에서 판별해 건너뜁니다. 한글과 영어가 섞인 문장이나 한자만 있는 문장처럼 판별하기 어려운 경우와 다른 번역 언어에서는 기존처럼 번역을 요청합니다.
 
-실제로 얼마나 쓰는지는 **화면 번역 설정 → 토큰 사용량**에서 볼 수 있습니다. API가 토큰 사용량을 알려준 번역 응답의 요청 수와 입력·출력 토큰을 셉니다. 번역문을 페이지에 적용하지 못한 응답도 포함합니다. 여러 탭의 사용량을 합산해 최대 40개 모델을 개별 표시하고, 나머지는 **기타 모델**에 합산합니다. 사용량을 기록한 페이지마다 유저스크립트 저장소에 카운터가 생기며, **사용량 초기화**로 한꺼번에 지울 수 있습니다.
+실제로 얼마나 쓰는지는 **화면 번역 설정 → 사용량**에서 볼 수 있습니다. API가 토큰 사용량을 알려준 번역 응답의 요청 수와 입력·출력 토큰을 셉니다. 번역문을 페이지에 적용하지 못한 응답도 포함합니다. 여러 탭의 사용량을 합산해 최대 40개 모델을 개별 표시하고, 나머지는 **기타 모델**에 합산합니다. 사용량을 기록한 페이지마다 유저스크립트 저장소에 카운터가 생기며, **사용량 초기화**로 한꺼번에 지울 수 있습니다.
 
 **최근 7일**에는 v0.7.1부터 사용 기록이 있는 날을 현지 날짜 기준으로 표시합니다. 일별 캐시 적중률은 화면에 표시한 번역 조각 중 메모리나 영구 캐시에서 불러온 비율입니다. 한 요청에서 새로 번역한 결과를 여러 곳에 표시한 경우는 모두 새 번역으로 셉니다. 표시한 조각이 없는 날은 ‘—’로 나타냅니다. **사용량 초기화**는 일별 통계와 누적 통계를 함께 지웁니다.
 
