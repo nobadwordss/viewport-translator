@@ -20,13 +20,15 @@ On Greasy Fork the script is listed as **Visible Text Translator**.
 2. Open **Translator Settings** from Tampermonkey's menu. Choose a target language, provider and model. Use **Set API Key…** when your provider requires a key. Enter it in the browser prompt, which displays the input as you type.
 3. Save your settings, then press **Alt+Y** (or choose **Translate Current View Once** from the userscript menu) to translate the current view without enabling auto-translate. Scrolling or newly added text requires another manual action. For automatic translation as you scroll, check **Enable auto-translate on this site** or use **Alt+Shift+T**. **Alt+T** switches between original and translated text in either mode; showing the original cancels work in progress. Manual translation does not change saved site settings, does not carry over to another page, and respects all site/path blocks and privacy exclusions. If auto-translate is already on, a manual action leaves it on.
 
+If the page edits part of a translated paragraph, the script restores the original wording of the surrounding pieces so a link or emphasized word keeps its meaning in context. Auto-translate requests the updated paragraph when visible. In manual mode, press **Alt+Y** again to translate the change. Once a manual translation finishes, the script stops looking for new text and watches the selected blocks for edits.
+
 Firefox users can also use the current version of [Violentmonkey](https://addons.mozilla.org/en-US/firefox/addon/violentmonkey/). This requires Firefox's privileged content-script networking. On Chromium, use Tampermonkey. On mobile, use Tampermonkey with [Firefox for Android](https://addons.mozilla.org/android/addon/tampermonkey/) or [Safari on iPhone and iPad](https://www.tampermonkey.net/index.php?browser=safari&locale=en), and open settings, translate the current view once, toggle auto-translate and switch between original and translated text from its menu.
 
 The interface follows your browser's language preferences, with English as the fallback. Settings also offer English, Korean, Japanese, Simplified Chinese and Traditional Chinese. The target language is a separate setting.
 
 ## What does it cost?
 
-Your provider sets the price, and the script adds no fee. Each request includes up to 2,800 characters of selected source text, plus translation instructions and JSON formatting. The tab can reuse cached translations when the text and its context match. The default OpenAI model is `gpt-6-luna`, a low-cost option.
+Your provider sets the price, and the script adds no fee. Each request includes up to 2,800 characters of selected source text, plus translation instructions and JSON formatting. The tab cache and optional persistent cache both check the order of the selected pieces and the original text they came from. Matching translations can still appear while the provider is rate limiting new requests. The default OpenAI model is `gpt-6-luna`, a low-cost option.
 
 To see what your own reading uses, open **Translator Settings → Token usage**. It counts completed translation responses that report token usage, including ones whose translation could not be applied. The panel combines counts across tabs, shows up to 40 models individually and groups the rest under **Other models**. Each page that records usage keeps its own counters in userscript storage until you choose **Reset usage**.
 
@@ -86,13 +88,15 @@ Greasy Fork에는 **화면 텍스트 번역기(Visible Text Translator)**라는 
 2. Tampermonkey 메뉴에서 **화면 번역 설정**을 열고 번역 언어, 제공자, 모델을 선택합니다. 키가 필요한 제공자는 **API 키 설정…**을 눌러 브라우저 대화상자에 입력합니다. 입력하는 키는 대화상자에 표시됩니다.
 3. 설정을 저장한 뒤 **Alt+Y**를 누르거나 유저스크립트 메뉴에서 **현재 화면 한 번 번역**을 선택하면, 자동 번역을 켜지 않고 현재 화면만 번역합니다. 스크롤한 뒤나 새로 추가된 텍스트를 번역하려면 다시 실행하세요. 스크롤에 따라 계속 번역하려면 **이 사이트에서 자동 번역 켜기**를 선택하거나 **Alt+Shift+T**를 누릅니다. **Alt+T**는 두 방식 모두에서 원문·번역문을 전환하며, 원문 보기 중에는 진행 중이던 번역을 취소합니다. 수동 번역은 저장된 사이트 설정을 바꾸거나 다른 페이지로 이어지지 않으며, 사이트·경로 차단과 개인정보 보호 제외 규칙을 그대로 따릅니다. 이미 자동 번역을 켜 둔 경우에는 수동 실행 후에도 자동 번역이 유지됩니다.
 
+웹사이트가 번역된 문단의 일부를 바꾸면 링크나 강조된 단어가 이전 문맥의 번역으로 남지 않도록 해당 문단을 원문으로 되돌립니다. 자동 번역은 화면에 보이는 수정된 문단을 다시 번역합니다. 수동 번역에서는 **Alt+Y**를 다시 누르세요. 수동 번역이 끝나면 새 번역 대상 탐색을 멈추고 선택한 문단의 편집 여부를 감시합니다.
+
 Firefox에서는 권한이 있는 콘텐츠 스크립트로 요청을 보낼 수 있는 최신 [Violentmonkey](https://addons.mozilla.org/ko/firefox/addon/violentmonkey/)도 사용할 수 있습니다. Chromium 계열에서는 Tampermonkey를 사용하세요. 모바일에서는 [Android용 Firefox](https://addons.mozilla.org/android/addon/tampermonkey/) 또는 [iPhone·iPad용 Safari](https://www.tampermonkey.net/index.php?browser=safari&locale=en)의 Tampermonkey 메뉴에서 설정, 현재 화면 한 번 번역, 자동 번역 켜기·끄기, 원문·번역문 전환을 이용합니다.
 
 설정 화면의 언어는 브라우저 설정을 따르며, 지원하지 않는 언어는 영어로 표시합니다. 설정에서 영어, 한국어, 일본어, 중국어 간체·번체 중 하나를 직접 고를 수도 있습니다. 번역 언어는 따로 설정합니다.
 
 ### 비용은 얼마나 드나요?
 
-요금은 제공자가 정하며 스크립트의 추가 요금은 없습니다. 요청 한 건에는 선택된 원문 최대 2,800자와 번역 지시문, JSON 형식 정보가 함께 들어갑니다. 원문과 문맥이 일치하면 같은 탭에 캐시된 번역을 재사용할 수 있습니다. OpenAI의 기본 모델은 저가형인 `gpt-6-luna`입니다.
+요금은 제공자가 정하며 스크립트의 추가 요금은 없습니다. 요청 한 건에는 선택된 원문 최대 2,800자와 번역 지시문, JSON 형식 정보가 함께 들어갑니다. 탭 메모리 캐시와 선택적으로 사용하는 영구 캐시는 모두 번역할 조각의 순서와 해당 조각이 속한 원문을 확인합니다. API 요청 제한으로 대기하는 동안에도 일치하는 캐시가 있으면 번역문을 표시합니다. OpenAI의 기본 모델은 저가형인 `gpt-6-luna`입니다.
 
 실제로 얼마나 쓰는지는 **화면 번역 설정 → 토큰 사용량**에서 볼 수 있습니다. API가 토큰 사용량을 알려준 번역 응답의 요청 수와 입력·출력 토큰을 셉니다. 번역문을 페이지에 적용하지 못한 응답도 포함합니다. 여러 탭의 사용량을 합산해 최대 40개 모델을 개별 표시하고, 나머지는 **기타 모델**에 합산합니다. 사용량을 기록한 페이지마다 유저스크립트 저장소에 카운터가 생기며, **사용량 초기화**로 한꺼번에 지울 수 있습니다.
 

@@ -125,6 +125,10 @@ async function browserTests() {
       },
       MutationObserver: class extends win.MutationObserver {
         constructor(callback) { super(callback); watches.add(this); }
+        observe(target, options) {
+          if (target === doc.documentElement && options.subtree) this.watchesPage = true;
+          super.observe(target, options);
+        }
         disconnect() { watches.delete(this); super.disconnect(); }
       },
     };
@@ -327,6 +331,52 @@ async function browserTests() {
       tab.menu(/^Show Translated Text/);
       await until(() => tab.doc.querySelector("p").textContent === "Result Article number 0", "Manual translated view failed");
       assert(tab.requests.length === 2, "Original toggle did not reuse manual translations");
+    }],
+    ["manual snapshots skip offscreen ranges and idle without document-wide tracking", async () => {
+      let measures = 0;
+      const tab = await open({
+        html: "<main><p>Visible article</p></main><aside></aside>" +
+          "<div style='margin-top:900px'>" + "<p>Offscreen text</p>".repeat(2999) + "</div>",
+        setup(doc) {
+          const range = doc.defaultView.Range.prototype;
+          const measure = range.getClientRects;
+          range.getClientRects = function () { measures++; return measure.call(this); };
+        },
+      });
+      tab.menu(/^Translate Current View Once/);
+      assert(measures === 1, "Measured offscreen ranges in the initial snapshot: " + measures);
+      await waitRequest(tab);
+      assert(inputGroups(tab.requests[0]).flatMap(g => g.parts).join("|") === "Visible article",
+        "The snapshot selected an offscreen block");
+      complete(tab.requests[0]);
+      const article = tab.doc.querySelector("main p");
+      await until(() => article.textContent === "Translated text", "Manual translation did not render");
+      await sleep(200);
+      const before = measures;
+      assert(!Array.from(tab.watches).some(w => w.watchesPage || w instanceof tab.win.IntersectionObserver),
+        "Manual translation left page-wide observation running");
+      tab.doc.querySelector("aside").innerHTML = "<p>Unrelated change</p>";
+      tab.win.dispatchEvent(new tab.win.Event("scroll"));
+      await sleep(300);
+      assert(measures === before && tab.requests.length === 1, "Idle manual translation scanned on scroll");
+      tab.doc.querySelector("main").contentEditable = "true";
+      await until(() => article.textContent === "Visible article", "An idle translation was left in an editor");
+      tab.menu(/^Enable on/);
+      tab.doc.body.insertAdjacentHTML("afterbegin", "<p>Automatic article</p>");
+      await until(() => tab.requests.length === 2, "Auto mode failed to restart full observation");
+    }],
+    ["deferred manual results render on return without translating a new viewport", async () => {
+      const tab = await open({ html: "<p>Selected text</p><p style='margin-top:900px'>Unselected text</p>" });
+      const [first, last] = tab.doc.querySelectorAll("p");
+      tab.menu(/^Translate Current View Once/);
+      await waitRequest(tab);
+      last.scrollIntoView();
+      complete(tab.requests[0]);
+      await sleep(450);
+      assert(first.textContent === "Selected text" && tab.requests.length === 1, "An offscreen result was applied");
+      tab.win.scrollTo(0, 0);
+      await until(() => first.textContent === "Translated text", "A deferred manual result was lost");
+      assert(tab.requests.length === 1 && last.textContent === "Unselected text", "Consent expanded on scroll");
     }],
     ["manual translation respects privacy blocks and missing configuration", async () => {
       for (const options of [
@@ -1202,6 +1252,57 @@ async function browserTests() {
       await waitRequest(incomplete);
       assert(inputGroups(incomplete.requests[0])[0].parts.length === 3, "A partial cache entry split the request context");
     }],
+    ["a completed paragraph is retranslated with unchanged inline links after a partial edit", async () => {
+      const tab = await open({ shared: storage([defaultKey, ["enabled-sites", ["example.test"]]]),
+        html: "<p><a href='/word'>free</a> admission today</p><p>Independent paragraph</p>" });
+      await waitRequest(tab);
+      const p = tab.doc.querySelector("p");
+      const link = p.firstChild;
+      complete(tab.requests[0], part => part === "free" ? "무료" : "번역");
+      await until(() => link.textContent === "무료", "Initial context did not render");
+      p.lastChild.data = " the buffer";
+      await until(() => tab.requests.length === 2, "Changed context was not requested");
+      assert(inputGroups(tab.requests[1]).flatMap(g => g.parts).join("|") === "free|the buffer",
+        "Changed context dropped the link, sent a translation, or affected a different paragraph");
+      complete(tab.requests[1], part => part === "free" ? "해제" : "버퍼");
+      await until(() => link.textContent === "해제", "Old translation remained in the link");
+      p.lastChild.replaceWith(" admission today");
+      await until(() => link.textContent === "무료", "Replaced text did not restore its original context");
+      assert(tab.requests.length === 2 && p.firstChild === link, "Cache miss or link replacement");
+      tab.menu(/^Show Original Text/);
+      assert(p.textContent === "free admission today", "The restored original did not match the page");
+    }],
+    ["manual context edits restore the group and wait for fresh consent", async () => {
+      const tab = await open({ html: "<p><em>free</em> admission today</p>" });
+      tab.menu(/^Translate Current View Once/);
+      await waitRequest(tab);
+      complete(tab.requests[0], part => part === "free" ? "무료" : "번역");
+      const p = tab.doc.querySelector("p");
+      await until(() => p.firstChild.textContent === "무료", "Manual text did not render");
+      await sleep(200);
+      p.lastChild.data = " the buffer";
+      await until(() => p.textContent === "free the buffer", "Stale manual translation remained");
+      await sleep(300);
+      assert(tab.requests.length === 1, "New text inherited manual consent");
+      tab.menu(/^Translate Current View Once/);
+      await until(() => tab.requests.length === 2, "Explicit second translation failed");
+      assert(inputGroups(tab.requests[1])[0].parts.join("|") === "free|the buffer", "Manual context was incomplete");
+    }],
+    ["the tab cache distinguishes matching visible prefixes with different source context", async () => {
+      const prefix = "X".repeat(455) + " free";
+      const tab = await open({ shared: storage([defaultKey, ["enabled-sites", ["example.test"]]]),
+        html: "<p style='width:220px;overflow-wrap:anywhere;font:16px/22px monospace'>" + prefix + " Y".repeat(220) + "</p>" });
+      await waitRequest(tab);
+      const original = inputGroups(tab.requests[0])[0].parts;
+      assert(original.length === 1, "Fixture must only expose the first part");
+      complete(tab.requests[0], text => text.replaceAll("X", "A"));
+      const p = tab.doc.querySelector("p");
+      await until(() => p.textContent.startsWith("A"), "Original prefix translation missing");
+      p.firstChild.data = prefix + " Z".repeat(220);
+      await until(() => tab.requests.length === 2, "Tab cache ignored changed source context");
+      assert(inputGroups(tab.requests[1])[0].parts.join("|") === original.join("|"),
+        "The visible prefix changed or offscreen context was transmitted");
+    }],
     ["an in-flight edit stores only the updated sentence under its own key", async () => {
       const shared = storage([defaultKey, ["enabled-sites", ["example.test"]],
         ["translation-cache-policy", { persistent: true, generation }]]);
@@ -1217,6 +1318,48 @@ async function browserTests() {
       await waitRequest(revisit);
       assert(inputGroups(revisit.requests[0])[0].parts.join("|") === "free|admission today",
         "An edited sentence wrote to the previous context's disk key");
+    }],
+    ["a rate limit permits tab and persistent cache hits without early network requests", async () => {
+      const shared = storage([defaultKey, ["enabled-sites", ["example.test"]],
+        ["translation-cache-policy", { persistent: true, generation }]]);
+      const seed = await open({ shared, html: "<p>Disk article</p>" });
+      await waitRequest(seed);
+      complete(seed.requests[0], () => "From disk");
+      await until(() => diskKeys(shared.values).length === 1, "Disk cache was not seeded");
+      const tab = await open({ shared, html: "<p>Tab article</p>" });
+      await waitRequest(tab);
+      complete(tab.requests[0], () => "From memory");
+      const first = tab.doc.querySelector("p");
+      await until(() => first.textContent === "From memory", "Tab cache was not seeded");
+      tab.doc.body.insertAdjacentHTML("beforeend", "<p>Uncached article</p>");
+      await until(() => tab.requests.length === 2, "No request to rate limit");
+      rateLimit(tab.requests[1], "600");
+      await sleep(0);
+      tab.menu(/^Show Original Text/);
+      assert(first.textContent === "Tab article", "Original toggle failed");
+      tab.doc.body.insertAdjacentHTML("beforeend", "<p>Disk article</p>");
+      tab.menu(/^Show Translated Text/);
+      await until(() => first.textContent === "From memory" && tab.doc.body.textContent.includes("From disk"),
+        "Provider cooldown blocked a cached translation");
+      await sleep(350);
+      assert(tab.requests.length === 2 && tab.doc.body.textContent.includes("Uncached article"),
+        "An uncached request bypassed the deadline");
+    }],
+    ["cached text behind a full batch of misses still renders during Retry-After", async () => {
+      const tab = await open({ shared: storage([defaultKey, ["enabled-sites", ["example.test"]]]),
+        html: "<style>p{font-size:8px;line-height:9px;margin:0}</style><p>Cached tail</p>" });
+      await waitRequest(tab);
+      complete(tab.requests[0]);
+      const tail = tab.doc.querySelector("p");
+      await until(() => tail.textContent === "Translated text", "Tail did not translate");
+      tail.insertAdjacentHTML("beforebegin", "<p>New paragraph</p>".repeat(24));
+      await until(() => tab.requests.length === 2, "No uncached batch");
+      rateLimit(tab.requests[1], "600");
+      await sleep(0);
+      tab.menu(/^Show Original Text/);
+      tab.menu(/^Show Translated Text/);
+      await until(() => tail.textContent === "Translated text", "The first batch hid a later cache hit");
+      assert(tab.requests.length === 2, "Sent another batch before the deadline");
     }],
     ...["Tampermonkey", "Violentmonkey"].map(scriptHandler =>
       [scriptHandler + " honors delay-seconds and HTTP-date Retry-After", async () => {

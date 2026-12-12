@@ -5,7 +5,7 @@
 // @name:zh-CN 可见文本翻译器
 // @name:zh-TW 可見文字翻譯器
 // @namespace https://github.com/nobadwordss/viewport-translator
-// @version 0.6.7
+// @version 0.6.8
 // @description Translate visible web text in place with your selected LLM API. Opt in per site. Includes rules for Reddit, 4chan, Bilibili, Linux.do, Phoronix, Arch Linux, ArchWiki and Amazon.co.jp.
 // @description:ko 선택한 LLM API로 화면의 텍스트를 제자리에서 번역합니다. 사이트별로 직접 켜서 사용하며 Reddit, 4chan, Bilibili, Linux.do, Phoronix, Arch Linux, ArchWiki, Amazon.co.jp 전용 규칙을 지원합니다.
 // @description:ja 選択したLLM APIで表示中のテキストをその場で翻訳します。サイトごとに有効化でき、Reddit・4chan・Bilibili・Linux.do・Phoronix・Arch Linux・ArchWiki・Amazon.co.jpの専用ルールにも対応。
@@ -1525,6 +1525,7 @@
   let storedWrites = 0;
   let cachePolicy = readCachePolicy();
   let states = new WeakMap();
+  let blockNodes = new WeakMap();
   let settings = normalizeSettings(GM_getValue(SETTINGS));
   let uiLocale = resolveUiLocale(settings.uiLanguage);
   let ui = UI_STRINGS[uiLocale];
@@ -1535,6 +1536,7 @@
   let observer;
   let mutations;
   let timer;
+  let retryTimer;
   let routeTimer;
   let pageSuspended = false;
   let active;
@@ -1542,6 +1544,8 @@
   let showingOriginal = false;
   // Page-local consent, limited to the text parts explicitly selected by a manual action.
   let manualSelection = null;
+  let manualIdle = false;
+  let manualDeferred = false;
   const cooldowns = new Map();
   let blocked = false;
   let lastStatus = "";
@@ -1817,22 +1821,30 @@
     }
     showingOriginal = false;
     blocked = false;
-    if (!policy.enabled) manualSelection ??= new WeakMap();
+    if (!policy.enabled) {
+      manualSelection ??= new Map();
+      if (manualIdle) disconnectTracking();
+    }
     if (!refreshPage()) return;
+    if (!policy.enabled) {
+      scan(document.documentElement);
+      for (const tree of commentRoots.keys()) scan(tree);
+    }
     // An explicit retry covers visible failures in either mode. Only manual mode
     // needs to remember the selection beyond the first API batch.
     for (const group of collect(true)) {
-      for (const { node, state, part } of group.refs) {
+      for (const { node, state, part, root } of group.refs) {
         part.failures = 0;
         if (policy.enabled) continue;
         let selected = manualSelection.get(node);
         if (selected?.original !== state.original) {
-          selected = { original: state.original, parts: new Set() };
+          selected = { original: state.original, root, block: state.block, parts: new Set() };
           manualSelection.set(node, selected);
         }
         selected.parts.add(state.parts.indexOf(part));
       }
     }
+    if (!policy.enabled) targets.clear();
     schedule(0);
     registerMenus();
     showToast(ui.toastTranslateOnce);
@@ -1878,10 +1890,15 @@
     return config.provider === "custom" ? `custom:${config.customBaseUrl}` : config.provider;
   }
 
-  async function translationCacheKey(config, context) {
+  function translationIdentity(group) {
+    const sources = new Set(group.refs.map(({ state }) => state));
+    const context = JSON.stringify([group.parts, Array.from(sources, state => state.original.trim())]);
+    return JSON.stringify([cachePolicy.generation, SITE_POLICY, settings.language, providerScope(settings),
+      settings.model, settings.effort, context]);
+  }
+
+  async function translationCacheKey(input) {
     try {
-      const input = JSON.stringify([cachePolicy.generation, SITE_POLICY, config.language, providerScope(config),
-        config.model, config.effort, context]);
       const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
       const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
       return TRANSLATION_CACHE_PREFIX + hex;
@@ -1960,21 +1977,26 @@
     }
   }
 
-  function cacheKeysReady(groups) {
-    if (!canUseDiskCache()) return true;
+  function cacheKeysReady(groups, now, useDisk) {
     const lookups = [];
     let waiting = false;
     for (const group of groups) {
       if (group.refs.every(({ part }) => part.ready !== null)) continue;
-      const sources = new Set(group.refs.map(({ state }) => state));
-      const context = JSON.stringify([group.parts, Array.from(sources, state => state.original.trim())]);
+      const context = translationIdentity(group);
+      group.identity = context;
+      const saved = cache.get(context);
+      if (saved && saved.savedAt <= now && now - saved.savedAt < TRANSLATION_CACHE_TTL) {
+        rememberGroup(group, saved.output, saved.savedAt);
+        continue;
+      }
+      if (!useDisk) continue;
       // Groups are rebuilt after hashing. Memoize on the first part, which can join a different group on rescan.
       const first = group.refs[0].part;
       let lookup = first.diskLookup;
       if (lookup?.context !== context) {
         lookup = { context, key: undefined };
         first.diskLookup = lookup;
-        lookups.push(translationCacheKey(settings, context).then(key => { lookup.key = key; }));
+        lookups.push(translationCacheKey(context).then(key => { lookup.key = key; }));
       }
       group.cacheKey = lookup.key;
       waiting ||= lookup.key === undefined;
@@ -2006,13 +2028,33 @@
     return 0;
   }
 
+  function scheduleRetry() {
+    // Keep a separate network deadline. Scrolls, toggles and cache hits can
+    // still repaint while this provider is rate limited.
+    const wait = remainingCooldown();
+    if (wait && retryTimer === undefined) {
+      retryTimer = setTimeout(() => {
+        retryTimer = undefined;
+        if (remainingCooldown()) return scheduleRetry();
+        clearTimeout(timer);
+        flush();
+      }, Math.min(wait, MAX_TIMER_DELAY));
+    }
+  }
+
   function schedule(delay = RESCAN_DELAY) {
-    if (timer !== undefined || !observer || dialog || showingOriginal || document.hidden) return;
-    const wait = Math.max(delay, remainingCooldown());
-    timer = setTimeout(flush, Math.min(wait, MAX_TIMER_DELAY));
+    if (!mutations || manualIdle || dialog || showingOriginal || document.hidden) return;
+    scheduleRetry();
+    if (timer === undefined) timer = setTimeout(flush, delay);
   }
 
   function scheduleScroll() {
+    // A selected part can scroll away during the request, or be below the
+    // fold when the user switches back from the original. Only resume those parts.
+    if (manualDeferred) {
+      disconnectTracking();
+      refreshPage();
+    }
     schedule();
   }
 
@@ -2020,7 +2062,7 @@
     if (!isBilibili) return selector;
     const tree = node.getRootNode();
     if (!tree.host) return selector;
-    return commentRoots.has(tree) && tree.host.localName === "bili-rich-text" ? "#contents" : null;
+    return (manualIdle || commentRoots.has(tree)) && tree.host.localName === "bili-rich-text" ? "#contents" : null;
   }
 
   function observeCommentHost(host) {
@@ -2039,10 +2081,9 @@
     const tag = host.localName;
     if (watchedCommentTags.has(tag)) return;
     watchedCommentTags.add(tag);
-    const observing = observer;
+    const observing = mutations;
     customElements.whenDefined(tag).then(() => {
-      refreshPage();
-      if (observer !== observing) return;
+      if (!observer || mutations !== observing || !refreshPage() || mutations !== observing) return;
       scan(document.documentElement);
       for (const tree of commentRoots.keys()) scan(tree);
       schedule();
@@ -2065,7 +2106,7 @@
       const observe = element => {
         if (targets.has(element)) return;
         targets.add(element);
-        observer.observe(element);
+        observer?.observe(element);
       };
       if (node.matches?.(match)) observe(node);
       node.querySelectorAll(match).forEach(observe);
@@ -2090,9 +2131,23 @@
     schedule();
   }
 
+  // A partial edit can change the meaning of an unchanged link or emphasized
+  // word. Discard the entire affected block, including ready and in-flight parts.
+  function invalidateBlock(block) {
+    const nodes = blockNodes.get(block);
+    if (!nodes) return;
+    blockNodes.delete(block);
+    for (const node of nodes) {
+      const state = states.get(node);
+      if (state?.block !== block) continue;
+      restoreNode(node, state);
+      manualSelection?.delete(node);
+    }
+  }
+
   function restoreNode(node, state) {
     // The page or the user may already have replaced the translated text.
-    if (node.data === state.rendered) node.data = state.original;
+    if (node.data === state.rendered && node.data !== state.original) node.data = state.original;
     modified.delete(node);
     states.delete(node);
   }
@@ -2100,12 +2155,17 @@
   function prune() {
     for (const root of targets) {
       if (root.isConnected) continue;
-      observer.unobserve(root);
+      observer?.unobserve(root);
       targets.delete(root);
       visibleTargets.delete(root);
     }
     for (const [node, state] of modified) {
       if (!node.isConnected || node.parentElement?.isContentEditable) restoreNode(node, state);
+    }
+    if (manualSelection) {
+      for (const node of manualSelection.keys()) {
+        if (!node.isConnected || node.parentElement?.isContentEditable) manualSelection.delete(node);
+      }
     }
     for (const [root, watcher] of commentRoots) {
       if (root.isConnected) continue;
@@ -2116,51 +2176,67 @@
   }
 
   function handleMutations(records) {
-    const observing = observer;
-    if (!observing || !refreshPage() || observer !== observing) return;
+    const observing = mutations;
+    if (!observing || !refreshPage() || mutations !== observing) return;
     let needsPrune = false;
     let changed = false;
+    const selectedCount = manualSelection?.size;
+    const edited = new Set();
     for (const record of records) {
       if (record.type === "characterData") {
         const st = states.get(record.target);
         if (st && (st.rendered === record.target.data || (showingOriginal && st.original === record.target.data))) {
           continue;
         }
-        const match = targetSelector(record.target);
-        if (match && record.target.parentElement?.closest(match)) changed = true;
-        continue;
       }
-      if (record.type === "childList") {
-        record.addedNodes.forEach(scan);
+      if (record.type === "characterData" || record.type === "childList") {
+        const parent = record.type === "characterData" ? record.target.parentElement : record.target;
+        const match = targetSelector(record.target);
+        const root = match && parent?.closest?.(match);
+        if (root) edited.add(parent.closest(TEXT_BLOCK) ?? root);
+        if (!root && record.type === "characterData") continue;
+        if (observer) record.addedNodes.forEach(scan);
         needsPrune ||= record.removedNodes.length > 0;
       } else if (record.attributeName === "contenteditable") {
         needsPrune = true;
-      } else if (targetAttributes.includes(record.attributeName)) {
+      } else if (observer && targetAttributes.includes(record.attributeName)) {
         // Changing an ancestor can make existing descendants match a site selector.
         scan(record.target);
       }
       changed = true;
     }
+    for (const block of edited) invalidateBlock(block);
     if (needsPrune) prune();
     if (changed && active && !active.partsAllowed()) abortActive();
-    if (changed) schedule();
+    if (manualIdle && selectedCount !== manualSelection.size) finishManualView();
+    else if (changed) schedule();
   }
 
-  function begin() {
-    const observing = new IntersectionObserver(entries => {
-      if (observer !== observing || !refreshPage() || observer !== observing) return;
-      for (const { target, isIntersecting, intersectionRect } of entries) {
-        if (isIntersecting && intersectionRect.width > 0 && intersectionRect.height > 0) visibleTargets.add(target);
-        else visibleTargets.delete(target);
-      }
-      schedule();
+  function watchMutations() {
+    const watching = new MutationObserver(records => {
+      if (mutations === watching) handleMutations(records);
     });
-    observer = observing;
-    mutations = new MutationObserver(records => {
-      if (observer === observing) handleMutations(records);
-    });
+    mutations = watching;
+  }
+
+  function begin(auto) {
+    watchMutations();
     mutations.observe(document.documentElement, MUTATION_OPTIONS);
-    scan(document.documentElement);
+    if (auto) {
+      const observing = new IntersectionObserver(entries => {
+        if (observer !== observing || !refreshPage() || observer !== observing) return;
+        for (const { target, isIntersecting, intersectionRect } of entries) {
+          if (isIntersecting && intersectionRect.width > 0 && intersectionRect.height > 0) visibleTargets.add(target);
+          else visibleTargets.delete(target);
+        }
+        schedule();
+      });
+      observer = observing;
+      scan(document.documentElement);
+    } else {
+      forEachCommentHost(document.documentElement, observeCommentHost);
+      schedule(0);
+    }
   }
 
   function abortActive() {
@@ -2169,10 +2245,13 @@
     try { request?.abort(); } catch {}
   }
 
-  function stopTranslation(clearMemory = true) {
-    abortActive();
+  function disconnectTracking() {
     clearTimeout(timer);
+    clearTimeout(retryTimer);
     timer = undefined;
+    retryTimer = undefined;
+    manualIdle = false;
+    manualDeferred = false;
     observer?.disconnect();
     mutations?.disconnect();
     for (const [root, watcher] of commentRoots) {
@@ -2185,11 +2264,48 @@
     mutations = null;
     visibleTargets.clear();
     targets.clear();
+  }
+
+  function finishManualView() {
+    disconnectTracking();
+    manualIdle = true;
+    // Keep editor protection and stale text cleanup without scanning for new
+    // translation targets, watching the entire page, or handling scrolls.
+    watchMutations();
+    const blocks = new Set();
+    for (const [node, selected] of manualSelection) {
+      const state = states.get(node);
+      if (!node.isConnected || (state?.original ?? node.data) !== selected.original) {
+        manualSelection.delete(node);
+        continue;
+      }
+      blocks.add(selected.block);
+      if (!blocked) {
+        for (const index of selected.parts) {
+          const part = state?.parts[index];
+          if (!part || (part.output === null && part.failures < 2)) manualDeferred = true;
+        }
+      }
+    }
+    const ancestors = new Set();
+    for (const block of blocks) {
+      mutations.observe(block, MUTATION_OPTIONS);
+      for (let el = parentInPage(block); el && !ancestors.has(el); el = parentInPage(el)) {
+        ancestors.add(el);
+        if (!blocks.has(el)) mutations.observe(el, { childList: true, attributeFilter: ["contenteditable"] });
+      }
+    }
+  }
+
+  function stopTranslation(clearMemory = true) {
+    abortActive();
+    disconnectTracking();
     for (const [node, state] of modified) {
       if (node.data === state.rendered) node.data = state.original;
     }
     modified.clear();
     states = new WeakMap();
+    blockNodes = new WeakMap();
     if (clearMemory) {
       cache.clear();
       manualSelection = null;
@@ -2229,8 +2345,12 @@
     routeProtected = !routeAllowed(policy) || !documentAllowed();
     const allowed = enabled && !routeProtected && !pageSuspended && !showingOriginal &&
       !dialog && !document.hidden && providerReady() && transport;
-    if (allowed && !observer) begin();
-    if (!allowed && (observer || active || timer !== undefined)) {
+    if (allowed && policy.enabled && manualSelection) {
+      manualSelection = null;
+      disconnectTracking();
+    }
+    if (allowed && !mutations) begin(policy.enabled);
+    if (!allowed && (mutations || active || timer !== undefined)) {
       stopTranslation(!enabled || policy.siteBlocked || !(showingOriginal || dialog || document.hidden));
     }
 
@@ -2249,11 +2369,13 @@
     return allowed;
   }
 
-  function textState(node) {
+  function textState(node, block) {
     let state = states.get(node);
-    if (state?.rendered === node.data) return state;
+    if (state?.rendered === node.data && state.block === block) return state;
     if (node.data.length > 16000 || VISIBLE_SECRET.test(node.data)) return null;
-    state = { original: node.data, rendered: node.data, parts: splitSource(node.data) };
+    state = { original: node.data, rendered: node.data, parts: splitSource(node.data), block };
+    if (!blockNodes.has(block)) blockNodes.set(block, new Set());
+    blockNodes.get(block).add(node);
     states.set(node, state);
     modified.delete(node);
     return state;
@@ -2433,7 +2555,7 @@
     return nodes.size > 0;
   }
 
-  function collect(snapshot = false) {
+  function collect(snapshot = false, cacheOnly = false) {
     if (!translationAllowed()) return [];
     const manualOnly = manualSelection && !readSitePolicy().enabled;
     const groups = [];
@@ -2442,7 +2564,19 @@
     let chars = 0;
     let count = 0;
     const now = Date.now();
-    const roots = Array.from(snapshot ? targets : visibleTargets, root => [root, root.getBoundingClientRect().top]);
+    const candidates = snapshot ? targets : manualOnly
+      ? new Set(Array.from(manualSelection.values(), selected => selected.root)) : visibleTargets;
+    const viewport = clipRectFor(document.documentElement, clipCache);
+    const roots = [];
+    for (const root of candidates) {
+      if (!root.isConnected) continue;
+      const rect = root.getBoundingClientRect();
+      // A one-shot selection cannot wait for IntersectionObserver. Discard
+      // offscreen blocks before walking text or measuring individual ranges.
+      if (rect.width && rect.height && (rect.bottom <= viewport.top || rect.top >= viewport.bottom ||
+        rect.right <= viewport.left || rect.left >= viewport.right)) continue;
+      roots.push([root, rect.top]);
+    }
     roots.sort((a, b) => a[1] - b[1]);
     for (const [root] of roots) {
       if (!root.isConnected || excluded(root, privacyCache)) continue;
@@ -2450,12 +2584,13 @@
       let previousBlock;
       let group;
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (previousPageText.has(node) || !eligible(node, root, privacyCache) || !node.data.trim()) continue;
-        const state = textState(node);
-        if (!state) continue;
-        const block = node.parentElement.closest(TEXT_BLOCK) ?? root;
-        let offset = 0;
         const selected = manualSelection?.get(node);
+        if (!snapshot && manualOnly && !selected) continue;
+        if (previousPageText.has(node) || !node.data.trim() || !eligible(node, root, privacyCache)) continue;
+        const block = node.parentElement.closest(TEXT_BLOCK) ?? root;
+        const state = textState(node, block);
+        if (!state) continue;
+        let offset = 0;
         for (const [index, part] of state.parts.entries()) {
           const start = offset + part.leading.length;
           offset += (part.output ?? part.raw).length;
@@ -2464,7 +2599,12 @@
           if (part.output !== null || (!snapshot && part.failures >= 2) || !textToTranslate(part.value) ||
             !textInView(node, start, start + part.value.length, clipCache)) continue;
           if (part.readyUntil <= now) part.ready = null;
-          if (!snapshot && (count >= PARTS_PER_BATCH || chars + part.value.length > CHARS_PER_BATCH)) return groups;
+          if (!snapshot && (count >= PARTS_PER_BATCH || chars + part.value.length > CHARS_PER_BATCH)) {
+            if (!cacheOnly) return groups;
+            // Keep the same batch boundaries but allow hits behind a full batch of misses.
+            count = chars = 0;
+            group = null;
+          }
           if (block !== previousBlock || !group) {
             group = { parts: [], refs: [] };
             groups.push(group);
@@ -2478,10 +2618,6 @@
       }
     }
     return groups;
-  }
-
-  function outputKey(group) {
-    return JSON.stringify(group.parts);
   }
 
   function notifyError(message) {
@@ -2528,7 +2664,7 @@
           return;
         }
         if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value);
-        cache.set(outputKey(group), { output, savedAt });
+        cache.set(group.identity, { output, savedAt });
         if (useDisk) storeCachedGroup(group, output, savedAt);
         rememberGroup(group, output, savedAt);
       });
@@ -2556,23 +2692,17 @@
 
   function flush() {
     timer = undefined;
-    const observing = observer;
-    if (!refreshPage() || observer !== observing || active || blocked) return;
-    if (remainingCooldown() > 0) {
-      schedule(0);
-      return;
-    }
-    const groups = collect();
-    if (!cacheKeysReady(groups)) return;
+    const observing = mutations;
+    if (!refreshPage() || mutations !== observing || active || manualIdle) return;
+    const cacheOnly = blocked || remainingCooldown() > 0;
+    const groups = collect(false, cacheOnly);
     const pending = [];
     let rendered = false;
     const now = Date.now();
     const useDisk = canUseDiskCache();
+    if (!cacheKeysReady(groups, now, useDisk)) return;
     for (const group of groups) {
-      const saved = cache.get(outputKey(group));
-      if (saved && saved.savedAt <= now && now - saved.savedAt < TRANSLATION_CACHE_TTL) {
-        rememberGroup(group, saved.output, saved.savedAt);
-      } else if (useDisk) {
+      if (useDisk && group.cacheKey) {
         const entry = readCachedGroup(group, now);
         if (entry) rememberGroup(group, entry.output, entry.savedAt);
       }
@@ -2584,7 +2714,8 @@
     }
     // Replacing visible text can move the next batch outside the viewport.
     if (rendered) schedule(0);
-    else if (pending.length) runBatch(pending);
+    else if (pending.length && !cacheOnly) runBatch(pending);
+    else if (!observer && (!pending.length || blocked)) finishManualView();
   }
 
   function fillSelect(select, choices, value) {
@@ -3122,10 +3253,10 @@
     refreshPage();
   });
   window.addEventListener("scroll", scheduleScroll, { passive: true, capture: true });
-  window.addEventListener("resize", () => schedule(), { passive: true });
+  window.addEventListener("resize", scheduleScroll, { passive: true });
   function onVisualViewportChange() {
     layoutTouchDialog();
-    schedule();
+    scheduleScroll();
   }
   visualViewport?.addEventListener("resize", onVisualViewportChange, { passive: true });
   visualViewport?.addEventListener("scroll", onVisualViewportChange, { passive: true });
