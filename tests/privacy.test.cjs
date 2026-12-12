@@ -239,6 +239,172 @@ async function browserTests() {
   }
 
   const cases = [
+    ["target language filtering keeps mixed inline context and does not consume the batch", async () => {
+      const shared = storage([defaultKey, ["settings", { language: "ko" }]]);
+      const tab = await open({ shared, html: "<style>p{font:8px/9px sans-serif;margin:0}</style>" +
+        "<p>이미 <b>번역된</b> 문장입니다! 2026</p>".repeat(25) +
+        "<p>새로운 <em>feature</em> 소개</p><p>버전 update 2</p><p>中文</p>" });
+      tab.menu(/^Translate Current View Once/);
+      await waitRequest(tab);
+      const groups = inputGroups(tab.requests[0]);
+      assert(groups.length === 3 && groups[0].parts.join("|") === "새로운|feature|소개" &&
+        groups[1].parts[0] === "버전 update 2" && groups[2].parts[0] === "中文", "Wrong language filtering");
+      complete(tab.requests[0]);
+      await until(() => tab.doc.querySelector("em").textContent === "Translated text", "Mixed text did not render");
+      assert(tab.doc.querySelector("b").textContent === "번역된", "Skipped Korean was replaced");
+    }],
+    ["Japanese kana is distinctive, Han-only and mixed text remain eligible", async () => {
+      const shared = storage([defaultKey, ["settings", { language: "ja" }], ["enabled-sites", ["example.test"]]]);
+      const tab = await open({ shared, html: "<p>これは日本語です。</p><p>ニュース！</p>" });
+      await noSend(tab, "Native Japanese triggered a translation");
+      tab.doc.body.insertAdjacentHTML("beforeend", "<p>記事</p><p>説明 in English</p>");
+      await waitRequest(tab);
+      assert(inputGroups(tab.requests[0]).flatMap(g => g.parts).join("|") === "記事|説明 in English",
+        "Ambiguous language was skipped");
+    }],
+    ["identical groups share one wire id while inline positions and different contexts survive", async () => {
+      const shared = storage([defaultKey, ["enabled-sites", ["example.test"]],
+        ["translation-cache-policy", { persistent: true, generation }]]);
+      const tab = await open({ shared, html: "<p>Admission is <em>free</em> today.</p>".repeat(3) +
+        "<p>Please <em>free</em> the memory.</p>" });
+      await waitRequest(tab);
+      const groups = inputGroups(tab.requests[0]);
+      assert(groups.length === 2 && groups[0].id === 0 && groups[1].id === 1, "Duplicate paragraph sent");
+      tab.requests[0].details.onload({ status: 200, responseText: JSON.stringify({
+        status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({
+          translations: [{ id: 0, parts: ["Admission", "무료", "today"] }, { id: 1, parts: ["Incomplete"] }],
+        }) }] }],
+      }) });
+      await until(() => tab.requests.length === 2, "Missing retry for distinct invalid output");
+      assert(inputGroups(tab.requests[1]).length === 1 && inputGroups(tab.requests[1])[0].parts[0] === "Please",
+        "Already translated copies were retried");
+      complete(tab.requests[1], text => text === "free" ? "해제" : text);
+      const words = () => Array.from(tab.doc.querySelectorAll("em"), el => el.textContent).join("|");
+      await until(() => words() === "무료|무료|무료|해제", "Shared output lost a copy or its context");
+      assert(diskKeys(shared.values).length === 2, "Duplicate cache writes created extra entries");
+      tab.menu(/^Show Original Text/);
+      assert(words() === "free|free|free|free", "A copy failed to restore");
+    }],
+    ["edits to duplicate targets cancel obsolete translations", async () => {
+      const tab = await open({ shared: storage([defaultKey, ["enabled-sites", ["example.test"]]]),
+        html: "<p>Repeated sentence</p>".repeat(2) });
+      await waitRequest(tab);
+      assert(inputGroups(tab.requests[0]).length === 1, "Repeated text was not merged");
+      tab.doc.querySelector("p:last-child").textContent = "Changed sentence";
+      await until(() => tab.requests.length === 2, "Edit to a copy did not trigger a new batch");
+      assert(tab.requests[0].aborted && inputGroups(tab.requests[1]).length === 2, "Edited copy kept stale consent");
+    }],
+    ["long text prefers sentence boundaries and preserves every character", async () => {
+      const english = "First ".repeat(60) + "sentence.";
+      const cjk = "句".repeat(393) + "。";
+      const text = [english + " Next sentence with a decimal 3.14 and " + "more ".repeat(30),
+        cjk + "第二句".repeat(40), "X".repeat(459) + "🌎" + "Y".repeat(50),
+        "X".repeat(457) + "👩‍💻" + "Y".repeat(50), "X".repeat(459) + "e\u0301" + "Y".repeat(50)];
+      const tab = await open({ html: "<style>p{font:8px/9px monospace;margin:0;overflow-wrap:anywhere}</style>" +
+        text.map(value => "<p>" + value + "</p>").join("") });
+      tab.menu(/^Translate Current View Once/);
+      await waitRequest(tab);
+      const groups = inputGroups(tab.requests[0]);
+      assert(groups.length === 5 && groups[0].parts[0] === english && groups[1].parts[0] === cjk &&
+        groups[2].parts[1].startsWith("🌎") && groups[3].parts[1].startsWith("👩‍💻") &&
+        groups[4].parts[1].startsWith("e\u0301"), "An avoidable mid-sentence or grapheme split occurred");
+      assert(groups.every(g => g.parts.every(part => part.length <= 460)), "Part grew beyond its budget");
+      complete(tab.requests[0], part => part);
+      await sleep(350);
+      assert(Array.from(tab.doc.querySelectorAll("p")).every((el, i) => el.textContent === text[i]),
+        "Splitting changed the page text");
+    }],
+    ["a new tab observes an existing provider deadline and resumes automatically", async () => {
+      const shared = storage([defaultKey, ["enabled-sites", ["example.test", "other.test"]]]);
+      const first = await open({ shared });
+      await waitRequest(first);
+      rateLimit(first.requests[0], "600");
+      await sleep(0);
+      const second = await open({ shared, host: "other.test" });
+      const clock = freezeTime(second.win);
+      const untilTime = shared.values.get("rate-limit:openai")?.openai;
+      await until(() => { clock.advance(200); return clock.scheduledAt(untilTime); }, "No shared retry scheduled");
+      clock.advance(untilTime - clock.now - 1);
+      assert(second.requests.length === 0, "Other tab ignored the 429");
+      clock.advance(1);
+      await waitRequest(second);
+      assert(!JSON.stringify(shared.values.get("rate-limit:openai")).includes("fixture-api-key"), "Key in shared deadline");
+    }],
+    ["custom base URLs have separate cooldowns and network errors stay in their tab", async () => {
+      const settings = { provider: "custom", model: "fixture", customBaseUrl: "https://first.test/v1" };
+      const shared = storage([["settings", settings], ["enabled-sites", ["example.test"]]]);
+      const first = await open({ shared });
+      await waitRequest(first);
+      rateLimit(first.requests[0], "600");
+      await sleep(0);
+      shared.write("settings", { ...settings, customBaseUrl: "https://second.test/v1" });
+      await until(() => first.requests.length === 2, "Custom URL inherited a different URL's deadline");
+      first.requests[1].details.onerror();
+      await sleep(0);
+      const second = await open({ shared });
+      await waitRequest(second);
+      assert(second.requests[0].details.url.startsWith("https://second.test/"), "Network failure blocked another tab");
+      rateLimit(second.requests[0], "300");
+      await sleep(0);
+      shared.write("settings", settings);
+      const third = await open({ shared });
+      await noSend(third, "Throttling a second endpoint erased the first deadline");
+    }],
+    ["daily counters distinguish fresh copies, memory and disk hits across tabs and reset", async () => {
+      const shared = storage([defaultKey, ["enabled-sites", ["example.test"]],
+        ["translation-cache-policy", { persistent: true, generation }],
+        ["token-usage", { daily: { "2001-01-01": { requests: 1, input: 44, output: 66 } } }]]);
+      const html = "<p>Repeated text</p>".repeat(2);
+      const tab = await open({ shared, html });
+      await waitRequest(tab);
+      complete(tab.requests[0], () => "Result", { input_tokens: 120, output_tokens: 30 });
+      const rendered = t => t.doc.body.textContent === "ResultResult";
+      await until(() => rendered(tab), "Fresh output missing");
+      tab.menu(/^Show Original Text/);
+      tab.menu(/^Show Translated Text/);
+      await until(() => rendered(tab), "Memory hits missing");
+      const other = await open({ shared, html });
+      await until(() => rendered(other), "Disk hits missing");
+      assert(other.requests.length === 0, "Cache reuse sent another request");
+      let reset;
+      const prototype = other.win.HTMLButtonElement.prototype;
+      const add = prototype.addEventListener;
+      prototype.addEventListener = function (type, handler, ...args) {
+        if (type === "click" && this.textContent === "Reset usage") reset = handler;
+        return add.call(this, type, handler, ...args);
+      };
+      const panel = openUsagePanel(other);
+      prototype.addEventListener = add;
+      await until(() => panel.textContent.includes("Cache hits 66.7%"), "Incorrect cache rate for 4/6 displayed pieces");
+      assert(!panel.textContent.includes("2001-01-01") &&
+        panel.textContent.includes("1 request · 120 input · 30 output tokens · Cache hits"), "Daily totals are incorrect");
+      panel.querySelector("button").click();
+      assert(panel.textContent.includes("Cache hits 66.7%"), "Synthetic click reset counters");
+      reset({ isTrusted: true });
+      assert(!panel.textContent.includes("Cache hits") && !panel.textContent.includes("120 input"), "Reset retained daily data");
+      assert(!Array.from(shared.values.keys()).some(key => key.startsWith("token-usage:")), "Reset left writer records");
+    }],
+    ["error messages distinguish auth, rate limit, server and connection failures without response text", async () => {
+      for (const [status, hint] of [[401, "API key"], [403, "permissions"], [429, "rate limit"],
+        [503, "server"], ["timeout", "timed out"]]) {
+        let shadow;
+        const tab = await open({ shared: storage([defaultKey, ["enabled-sites", ["example.test"]]]),
+          setup(doc) {
+            const prototype = doc.defaultView.Element.prototype;
+            const attach = prototype.attachShadow;
+            prototype.attachShadow = function (options) {
+              shadow = attach.call(this, options);
+              return shadow;
+            };
+          } });
+        await waitRequest(tab);
+        const { details } = tab.requests[0];
+        if (status === "timeout") details.ontimeout();
+        else details.onload({ status, responseText: "sensitive response" });
+        await until(() => shadow?.querySelector(".error")?.textContent.includes(hint), "Wrong message for " + status);
+        assert(!shadow.textContent.includes("sensitive response"), "API error exposed raw response");
+      }
+    }],
     ["a manual retry resets exhausted visible parts during auto translation", async () => {
       const tab = await open({ shared: storage([defaultKey, ["site-policy:example.test", site(true)]]) });
       for (let i = 0; i < 2; i++) {

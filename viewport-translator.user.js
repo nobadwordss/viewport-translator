@@ -5,7 +5,7 @@
 // @name:zh-CN 可见文本翻译器
 // @name:zh-TW 可見文字翻譯器
 // @namespace https://github.com/nobadwordss/viewport-translator
-// @version 0.7.0
+// @version 0.7.1
 // @description Translate visible web text in place with your selected LLM API. Opt in per site. Includes rules for Reddit, 4chan, Bilibili, Linux.do, Phoronix, Arch Linux, ArchWiki and Amazon.co.jp.
 // @description:ko 선택한 LLM API로 화면의 텍스트를 제자리에서 번역합니다. 사이트별로 직접 켜서 사용하며 Reddit, 4chan, Bilibili, Linux.do, Phoronix, Arch Linux, ArchWiki, Amazon.co.jp 전용 규칙을 지원합니다.
 // @description:ja 選択したLLM APIで表示中のテキストをその場で翻訳します。サイトごとに有効化でき、Reddit・4chan・Bilibili・Linux.do・Phoronix・Arch Linux・ArchWiki・Amazon.co.jpの専用ルールにも対応。
@@ -97,6 +97,12 @@
       needModelBeforeEnable: "Select or enter a model ID before enabling translation.",
       statusInvalidResponse: "Could not validate the translation response; kept original text.",
       statusHttpError: status => `API request failed (HTTP ${status})`,
+      statusAuth: status => `Check the API key and model permissions. (HTTP ${status})`,
+      statusRateLimit: "API rate limit reached (HTTP 429). New requests are paused.",
+      statusServer: status => `The API server encountered an error. (HTTP ${status})`,
+      statusNetwork: "The API connection failed or timed out.",
+      dailyHeading: "Last 7 days",
+      cacheHitRate: rate => `Cache hits ${rate}`,
       statusReadError: "Could not read the API response.",
       statusConfigError: "API endpoint or model is not configured.",
       toastSiteEnabled: site => `Auto-translate enabled on ${site}.`,
@@ -181,6 +187,12 @@
       needModelBeforeEnable: "번역에 사용할 모델을 선택하거나 입력하세요.",
       statusInvalidResponse: "번역 결과를 확인할 수 없어 원문을 유지했습니다.",
       statusHttpError: status => `API 요청 실패 (HTTP ${status})`,
+      statusAuth: status => `API 키와 모델 접근 권한을 확인하세요. (HTTP ${status})`,
+      statusRateLimit: "API 요청 한도에 도달해 새 요청을 보류합니다 (HTTP 429).",
+      statusServer: status => `API 서버에서 오류가 발생했습니다. (HTTP ${status})`,
+      statusNetwork: "API 연결에 실패했거나 응답 시간이 초과되었습니다.",
+      dailyHeading: "최근 7일",
+      cacheHitRate: rate => `캐시 적중률 ${rate}`,
       statusReadError: "API 응답을 읽지 못했습니다.",
       statusConfigError: "API 엔드포인트 또는 모델 설정을 확인하세요.",
       toastSiteEnabled: site => `${site} 자동 번역을 켰습니다.`,
@@ -265,6 +277,12 @@
       needModelBeforeEnable: "翻訳に使用するモデルを選択または入力してください。",
       statusInvalidResponse: "翻訳結果を検証できなかったため原文を維持しました。",
       statusHttpError: status => `APIリクエスト失敗 (HTTP ${status})`,
+      statusAuth: status => `APIキーとモデルのアクセス権限を確認してください。 (HTTP ${status})`,
+      statusRateLimit: "APIの制限に達したため、新規リクエストを一時停止します (HTTP 429)。",
+      statusServer: status => `APIサーバーでエラーが発生しました。 (HTTP ${status})`,
+      statusNetwork: "API接続に失敗したか、タイムアウトしました。",
+      dailyHeading: "過去7日間",
+      cacheHitRate: rate => `キャッシュヒット率 ${rate}`,
       statusReadError: "API応答を読み取れませんでした。",
       statusConfigError: "APIエンドポイントまたはモデル設定を確認してください。",
       toastSiteEnabled: site => `${site} の自動翻訳をオンにしました。`,
@@ -349,6 +367,12 @@
       needModelBeforeEnable: "请选择或输入用于翻译的模型 ID。",
       statusInvalidResponse: "无法校验翻译结果，已保留原文。",
       statusHttpError: status => `API 请求失败 (HTTP ${status})`,
+      statusAuth: status => `请检查 API 密钥和模型访问权限。 (HTTP ${status})`,
+      statusRateLimit: "已达到 API 请求限制，暂停新请求 (HTTP 429)。",
+      statusServer: status => `API 服务器出错。 (HTTP ${status})`,
+      statusNetwork: "API 连接失败或超时。",
+      dailyHeading: "最近 7 天",
+      cacheHitRate: rate => `缓存命中率 ${rate}`,
       statusReadError: "无法读取 API 响应。",
       statusConfigError: "请检查 API 端点或模型配置。",
       toastSiteEnabled: site => `已为 ${site} 开启自动翻译。`,
@@ -433,6 +457,12 @@
       needModelBeforeEnable: "請選擇或輸入用於翻譯的模型 ID。",
       statusInvalidResponse: "無法驗證翻譯結果，已保留原文。",
       statusHttpError: status => `API 請求失敗 (HTTP ${status})`,
+      statusAuth: status => `請檢查 API 金鑰與模型存取權限。 (HTTP ${status})`,
+      statusRateLimit: "已達 API 請求限制，暫停新請求 (HTTP 429)。",
+      statusServer: status => `API 伺服器發生錯誤。 (HTTP ${status})`,
+      statusNetwork: "API 連線失敗或逾時。",
+      dailyHeading: "最近 7 天",
+      cacheHitRate: rate => `快取命中率 ${rate}`,
       statusReadError: "無法讀取 API 回應。",
       statusConfigError: "請檢查 API 端點或模型設定。",
       toastSiteEnabled: site => `已為 ${site} 開啟自動翻譯。`,
@@ -1068,10 +1098,23 @@
     return `${USAGE}:${period?.generation ?? "initial"}:`;
   }
 
+  // Local calendar days, including across daylight saving transitions.
+  function usageDay(offset = 0) {
+    const date = new Date(Date.now());
+    date.setDate(date.getDate() - offset);
+    return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+      .map(value => String(value).padStart(2, "0")).join("-");
+  }
+
+  const emptyDay = () => ({ requests: 0, input: 0, output: 0, hits: 0, displayed: 0 });
+
   function readUsage() {
     const period = GM_getValue(USAGE);
     const prefix = usagePrefix(period);
     const models = Object.create(null);
+    const daily = Object.create(null);
+    const oldest = usageDay(6);
+    const today = usageDay();
     let since = Date.now();
     function collect(value) {
       if (Number.isSafeInteger(value?.since) && value.since > 0) since = Math.min(since, value.since);
@@ -1080,28 +1123,52 @@
           Number.isSafeInteger(row?.[field]) && row[field] >= 0)) addUsage(models, name, row);
       }
       groupOtherModels(models);
+      for (const [date, counts] of Object.entries(value?.daily ?? {})) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < oldest || date > today) continue;
+        const row = daily[date] ??= emptyDay();
+        for (const field of Object.keys(row)) {
+          const n = counts?.[field];
+          if (Number.isSafeInteger(n) && n >= 0) row[field] += n;
+        }
+      }
     }
     collect(period); // Includes totals saved by the original single-counter format.
     for (const key of GM_listValues()) {
       if (key.startsWith(prefix)) collect(GM_getValue(key));
     }
-    return { since, models };
+    return { since, models, daily };
   }
 
   let usageWriter;
-  function recordUsage(config, data) {
+  function updateUsage(update) {
     try {
-      const counted = responseUsage(config.provider, data);
-      if (!counted) return;
       // Each script instance owns its key, including on pages from different origins.
       usageWriter ??= randomId();
       const key = usagePrefix(GM_getValue(USAGE)) + usageWriter;
       const saved = GM_getValue(key) ?? { since: Date.now(), models: {} };
-      const name = `${PROVIDERS[config.provider].name} · ${config.model}`;
-      addUsage(saved.models, name, { requests: 1, ...counted });
-      groupOtherModels(saved.models);
+      saved.daily ??= {};
+      const today = usageDay();
+      if (!saved.daily[today]) {
+        const oldest = usageDay(6);
+        for (const date of Object.keys(saved.daily)) if (date < oldest) delete saved.daily[date];
+        saved.daily[today] = emptyDay();
+      }
+      update(saved.models, saved.daily[today]);
       GM_setValue(key, saved);
     } catch {}
+  }
+
+  function recordUsage(config, data) {
+    const counted = responseUsage(config.provider, data);
+    if (!counted) return;
+    updateUsage((models, day) => {
+      const name = `${PROVIDERS[config.provider].name} · ${config.model}`;
+      addUsage(models, name, { requests: 1, ...counted });
+      groupOtherModels(models);
+      day.requests++;
+      day.input += counted.input;
+      day.output += counted.output;
+    });
   }
 
   function resetUsage() {
@@ -1317,14 +1384,38 @@
     } };
   }
 
+  // Prefer a complete sentence near the limit, including in scripts without
+  // spaces. A period inside a URL or decimal is not a sentence boundary.
+  function splitEnd(text, start) {
+    const limit = start + CHARS_PER_PART;
+    if (limit >= text.length) return text.length;
+    const offset = limit - 140;
+    // Include one extra character for the whitespace lookahead at the limit.
+    const tail = text.slice(offset, limit + 1);
+    const sentenceEnd = /[。！？]+["'”’»」』）)]*|[.!?…]+["'”’»」』）)]*(?=\s)|\n/gu;
+    let end;
+    for (const match of tail.matchAll(sentenceEnd)) {
+      const candidate = offset + match.index + match[0].length;
+      if (candidate <= limit) end = candidate;
+    }
+    if (end) return end;
+    const space = tail.slice(0, -1).search(/\s\S{0,100}$/u);
+    if (space >= 0) return offset + space + 1;
+    return /[\uD800-\uDBFF]/u.test(text[limit - 1]) ? limit - 1 : limit;
+  }
+
+  let graphemeSegmenter;
   function splitSource(text) {
     const parts = [];
+    let boundaries;
     for (let start = 0; start < text.length;) {
-      let end = Math.min(start + CHARS_PER_PART, text.length);
-      if (end < text.length) {
-        const boundary = text.slice(start, end).search(/\s\S{0,100}$/u);
-        if (boundary > 0) end = start + boundary + 1;
-        if (/[\uD800-\uDBFF]/u.test(text[end - 1])) end -= 1;
+      let end = splitEnd(text, start);
+      if (end < text.length && typeof Intl.Segmenter === "function") {
+        graphemeSegmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+        boundaries ??= graphemeSegmenter.segment(text);
+        // A flag, joined emoji or accented letter can span multiple code points.
+        end = boundaries.containing(end).index;
+        if (end <= start) return []; // One cluster alone exceeds the part limit.
       }
       const raw = text.slice(start, end);
       const value = raw.trim();
@@ -1339,6 +1430,19 @@
   function textToTranslate(text) {
     const prose = text.replace(/https?:\/\/[^\s]+|(?:^|\s)[ru]\/[\w-]+|(?:^|\s)@[\w.-]+/giu, "");
     return /\p{L}/u.test(prose);
+  }
+
+  function inTargetLanguage(parts) {
+    // A shared alphabet, Han characters alone or the page's lang attribute
+    // cannot reliably identify the language of a comment.
+    if (settings.language === "ko") {
+      return parts.every(text => !/[^\p{Script=Hangul}\p{P}\p{Z}\p{N}\p{S}\s]/u.test(text));
+    }
+    if (settings.language === "ja") {
+      return parts.some(text => /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text)) &&
+        parts.every(text => !/[^\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー\p{P}\p{Z}\p{N}\p{S}\s]/u.test(text));
+    }
+    return false;
   }
 
   const keyName = provider => `api-key:${provider}`;
@@ -2051,6 +2155,7 @@
 
   function cacheKeysReady(groups, now, useDisk) {
     const lookups = [];
+    const byContext = new Map();
     let waiting = false;
     for (const group of groups) {
       if (group.refs.every(({ part }) => part.ready !== null)) continue;
@@ -2058,18 +2163,19 @@
       group.identity = context;
       const saved = cache.get(context);
       if (saved && saved.savedAt <= now && now - saved.savedAt < TRANSLATION_CACHE_TTL) {
-        rememberGroup(group, saved.output, saved.savedAt);
+        rememberGroup(group, saved.output, saved.savedAt, true);
         continue;
       }
       if (!useDisk) continue;
       // Groups are rebuilt after hashing. Memoize on the first part, which can join a different group on rescan.
       const first = group.refs[0].part;
-      let lookup = first.diskLookup;
+      let lookup = byContext.get(context) ?? first.diskLookup;
       if (lookup?.context !== context) {
         lookup = { context, key: undefined };
-        first.diskLookup = lookup;
         lookups.push(translationCacheKey(context).then(key => { lookup.key = key; }));
       }
+      byContext.set(context, lookup);
+      first.diskLookup = lookup;
       group.cacheKey = lookup.key;
       waiting ||= lookup.key === undefined;
     }
@@ -2090,6 +2196,35 @@
     GM_setValue(CACHE_POLICY, { persistent, generation: randomId() });
     updateCachePolicy();
     return maintainTranslationCache(Date.now(), true);
+  }
+
+  // Read before collecting a network batch, including on newly opened tabs.
+  // Only provider throttling is shared. Network failures remain local.
+  function sharedDeadlines(provider) {
+    try {
+      const saved = GM_getValue("rate-limit:" + provider);
+      if (saved && typeof saved === "object") return saved;
+    } catch {}
+    return {};
+  }
+
+  function deferRequests(config, status, retryAt) {
+    const scope = providerScope(config);
+    const fallback = Date.now() + (status === 429 ? 15_000 : 5_000);
+    let until = Math.max(cooldowns.get(scope) ?? 0, retryAt ?? fallback);
+    if (status === 429) {
+      const limits = sharedDeadlines(config.provider);
+      const now = Date.now();
+      for (const [name, deadline] of Object.entries(limits)) {
+        if (!Number.isSafeInteger(deadline) || deadline <= now) delete limits[name];
+      }
+      until = Math.max(until, limits[scope] ?? 0);
+      limits[scope] = until;
+      try {
+        GM_setValue("rate-limit:" + config.provider, limits);
+      } catch {}
+    }
+    cooldowns.set(scope, until);
   }
 
   function remainingCooldown() {
@@ -2562,17 +2697,18 @@
     return true;
   }
 
-  function rememberGroup(group, translation, savedAt = Date.now()) {
+  function rememberGroup(group, translation, savedAt, fromCache = false) {
     group.refs.forEach(({ node, state, part }, index) => {
       if (part.ready === null && part.output === null && node.isConnected &&
         states.get(node) === state && node.data === state.rendered) {
         part.ready = translation[index];
+        part.fromCache = fromCache;
         part.readyUntil = savedAt + TRANSLATION_CACHE_TTL;
       }
     });
   }
 
-  function renderGroup(group) {
+  function renderGroup(group, stats) {
     const nodes = new Map();
     const clipCache = new Map();
     const privacyCache = privacyChecks();
@@ -2581,6 +2717,8 @@
         node.data !== state.rendered || !eligible(node, root, privacyCache) ||
         !textInView(node, start, start + part.value.length, clipCache)) continue;
       part.output = part.leading + part.ready + part.trailing;
+      stats.displayed++;
+      if (part.fromCache) stats.hits++;
       part.ready = null;
       nodes.set(node, state);
     }
@@ -2591,7 +2729,6 @@
         modified.set(node, state);
       }
     }
-    return nodes.size > 0;
   }
 
   function collect(snapshot = false, cacheOnly = false) {
@@ -2602,6 +2739,7 @@
     const privacyCache = privacyChecks();
     let chars = 0;
     let count = 0;
+    const exceedsBudget = part => count >= PARTS_PER_BATCH || chars + part.value.length > CHARS_PER_BATCH;
     const now = Date.now();
     const candidates = snapshot ? targets : manualOnly
       ? new Set(Array.from(manualSelection.values(), selected => selected.root)) : visibleTargets;
@@ -2622,6 +2760,18 @@
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       let previousBlock;
       let group;
+      // Decide on the whole visible group so inline formatting cannot drop
+      // Korean or Japanese context from a mixed-language sentence.
+      const finishGroup = () => {
+        if (!group) return;
+        if (inTargetLanguage(group.parts) && group.refs.every(({ part }) => part.ready === null)) {
+          count -= group.parts.length;
+          for (const text of group.parts) chars -= text.length;
+        } else {
+          groups.push(group);
+        }
+        group = null;
+      };
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         const selected = manualSelection?.get(node);
         if (!snapshot && manualOnly && !selected) continue;
@@ -2638,15 +2788,17 @@
           if (part.output !== null || (!snapshot && part.failures >= 2) || !textToTranslate(part.value) ||
             !textInView(node, start, start + part.value.length, clipCache)) continue;
           if (part.readyUntil <= now) part.ready = null;
-          if (!snapshot && (count >= PARTS_PER_BATCH || chars + part.value.length > CHARS_PER_BATCH)) {
-            if (!cacheOnly) return groups;
-            // Keep the same batch boundaries but allow hits behind a full batch of misses.
-            count = chars = 0;
-            group = null;
+          if (block !== previousBlock) finishGroup();
+          if (!snapshot && exceedsBudget(part)) {
+            finishGroup();
+            if (exceedsBudget(part)) {
+              if (!cacheOnly) return groups;
+              // Allow cache hits behind a full batch of misses.
+              count = chars = 0;
+            }
           }
-          if (block !== previousBlock || !group) {
+          if (!group) {
             group = { parts: [], refs: [] };
-            groups.push(group);
             previousBlock = block;
           }
           group.parts.push(part.value);
@@ -2655,6 +2807,7 @@
           count += 1;
         }
       }
+      finishGroup();
     }
     return groups;
   }
@@ -2666,6 +2819,15 @@
       showToast(message, true);
     }
     lastStatus = message;
+  }
+
+  function apiError(status) {
+    if (status === "config") return ui.statusConfigError;
+    if (status === 401 || status === 403) return ui.statusAuth(status);
+    if (status === 429) return ui.statusRateLimit;
+    if (status >= 500 && status < 600) return ui.statusServer(status);
+    if (status === "network" || status === "timeout" || status === 0) return ui.statusNetwork;
+    return typeof status === "number" ? ui.statusHttpError(status) : ui.statusReadError;
   }
 
   function runBatch(groups) {
@@ -2686,7 +2848,15 @@
         return false;
       }
     };
-    const batch = sendTranslation(config, apiKey, groups, permitted);
+    // Keep every DOM reference in the consent and edit checks. Only collapse
+    // groups with the same full cache identity on the wire.
+    const copies = new Map();
+    for (const group of groups) {
+      if (!copies.has(group.identity)) copies.set(group.identity, []);
+      copies.get(group.identity).push(group);
+    }
+    const unique = Array.from(copies.values(), matches => matches[0]);
+    const batch = sendTranslation(config, apiKey, unique, permitted);
     batch.partsAllowed = partsAllowed;
     active = batch;
     const current = () => active === batch && permitted();
@@ -2696,30 +2866,25 @@
       else lastStatus = "";
       const savedAt = Date.now();
       const useDisk = canUseDiskCache();
-      groups.forEach((group, index) => {
+      unique.forEach((group, index) => {
         const output = results.get(index);
+        const matches = copies.get(group.identity);
         if (!output) {
-          group.refs.forEach(({ part }) => { part.failures += 1; });
+          for (const match of matches) match.refs.forEach(({ part }) => { part.failures += 1; });
           return;
         }
         if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value);
         cache.set(group.identity, { output, savedAt });
         if (useDisk) storeCachedGroup(group, output, savedAt);
-        rememberGroup(group, output, savedAt);
+        for (const match of matches) rememberGroup(match, output, savedAt);
       });
       if (results.size) maintainTranslationCache(savedAt);
     }).catch(error => {
       const { status, retryAt } = error ?? {};
-      const transient = status === 429 || status >= 500 || status === "network" || status === "timeout";
-      if (transient) {
-        const scope = providerScope(config);
-        const until = retryAt ?? Date.now() + (status === 429 ? 15_000 : 5_000);
-        cooldowns.set(scope, Math.max(cooldowns.get(scope) ?? 0, until));
-      }
+      const transient = status === 429 || status >= 500 || status === "network" || status === "timeout" || status === 0;
+      if (transient) deferRequests(config, status, retryAt);
       if (!current()) return;
-      const message = status === "config" ? ui.statusConfigError
-        : typeof status === "number" ? ui.statusHttpError(status) : ui.statusReadError;
-      notifyError(message);
+      notifyError(apiError(status));
       if (!transient && status !== "response") blocked = true;
       groups.forEach(group => group.refs.forEach(({ part }) => { part.failures += 1; }));
     }).finally(() => {
@@ -2733,27 +2898,40 @@
     timer = undefined;
     const observing = mutations;
     if (!refreshPage() || mutations !== observing || active || manualIdle) return;
+    const scope = providerScope(settings);
+    const deadline = sharedDeadlines(settings.provider)[scope];
+    if (Number.isSafeInteger(deadline) && deadline > Date.now() && deadline > (cooldowns.get(scope) ?? 0)) {
+      cooldowns.set(scope, deadline);
+      scheduleRetry();
+    }
     const cacheOnly = blocked || remainingCooldown() > 0;
     const groups = collect(false, cacheOnly);
     const pending = [];
-    let rendered = false;
+    const stats = { displayed: 0, hits: 0 };
     const now = Date.now();
     const useDisk = canUseDiskCache();
     if (!cacheKeysReady(groups, now, useDisk)) return;
+    const diskEntries = new Map();
     for (const group of groups) {
       if (useDisk && group.cacheKey) {
-        const entry = readCachedGroup(group, now);
-        if (entry) rememberGroup(group, entry.output, entry.savedAt);
+        if (!diskEntries.has(group.cacheKey)) diskEntries.set(group.cacheKey, readCachedGroup(group, now));
+        const entry = diskEntries.get(group.cacheKey);
+        if (entry) rememberGroup(group, entry.output, entry.savedAt, true);
       }
       if (group.refs.some(({ part }) => part.ready !== null)) {
-        if (renderGroup(group)) rendered = true;
+        renderGroup(group, stats);
       } else {
         pending.push(group);
       }
     }
     // Replacing visible text can move the next batch outside the viewport.
-    if (rendered) schedule(0);
-    else if (pending.length && !cacheOnly) runBatch(pending);
+    if (stats.displayed) {
+      updateUsage((_models, day) => {
+        day.displayed += stats.displayed;
+        day.hits += stats.hits;
+      });
+      schedule(0);
+    } else if (pending.length && !cacheOnly) runBatch(pending);
     else if (!observer && (!pending.length || blocked)) finishManualView();
   }
 
@@ -3104,7 +3282,7 @@
     const usageStatus = document.createElement("p");
     usageStatus.setAttribute("role", "status");
     const renderUsage = () => {
-      const { since, models: counted } = readUsage();
+      const { since, models: counted, daily } = readUsage();
       const number = new Intl.NumberFormat(uiLocale);
       const rows = Object.entries(counted).sort((a, b) => b[1].output - a[1].output);
       usageLines.replaceChildren(...(rows.length ? rows : [[null]]).map(([name, row]) => {
@@ -3117,6 +3295,22 @@
       sinceHint.className = "hint";
       sinceHint.textContent = ui.usageSince(new Date(since).toLocaleDateString(uiLocale));
       usageLines.append(sinceHint);
+      const dates = Object.keys(daily).sort().reverse();
+      if (dates.length) {
+        const heading = document.createElement("strong");
+        heading.textContent = ui.dailyHeading;
+        usageLines.append(heading);
+        const percent = new Intl.NumberFormat(uiLocale, { style: "percent", maximumFractionDigits: 1 });
+        for (const date of dates) {
+          const row = daily[date];
+          const line = document.createElement("p");
+          line.className = "hint";
+          const rate = row.displayed ? percent.format(row.hits / row.displayed) : "—";
+          line.textContent = ui.usageLine(date, number.format(row.requests), number.format(row.input),
+            number.format(row.output)) + " · " + ui.cacheHitRate(rate);
+          usageLines.append(line);
+        }
+      }
     };
     usagePanel.addEventListener("toggle", () => { if (usagePanel.open) renderUsage(); });
     usagePanel.append(usageTitle, usageLines, actionButton(ui.resetUsage, () => {

@@ -30,7 +30,11 @@ The interface follows your browser's language preferences, with English as the f
 
 Your provider sets the price, and the script adds no fee. Each request includes up to 2,800 characters of selected source text, plus translation instructions and JSON formatting. The tab cache and optional persistent cache both check the order of the selected pieces and the original text they came from. Matching translations can still appear while the provider is rate limiting new requests. The default OpenAI model is `gpt-6-luna`, a low-cost option.
 
+Long text is split into segments of up to 460 characters, preferring nearby sentence endings. Repeated groups with identical pieces and source context are sent only once per batch. For Korean and Japanese targets, a local check skips Hangul-only groups and Japanese groups with kana, respectively. Mixed Korean and English, Han-only text and other ambiguous cases remain eligible. Other target languages keep the existing behavior.
+
 To see what your own reading uses, open **Translator Settings → Token usage**. It counts completed translation responses that report token usage, including ones whose translation could not be applied. The panel combines counts across tabs, shows up to 40 models individually and groups the rest under **Other models**. Each page that records usage keeps its own counters in userscript storage until you choose **Reset usage**.
+
+**Last 7 days** shows active days in local time starting with v0.7.1. The daily cache hit rate is the share of displayed text pieces served from memory or persistent storage. Copies of a fresh result within the same batch count as fresh. A dash means no pieces were displayed that day. **Reset usage** clears both daily and cumulative figures.
 
 ## Sites with dedicated rules
 
@@ -57,7 +61,7 @@ Translation works on most sites. These sites have tuned rules:
 - To translate with [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra), select **OpenAI → gpt-6.3-astra**. The script starts this model at **low** reasoning effort and **Standard** speed. Fast costs extra. If you saved this model in v0.6.6 when reasoning options were unavailable, v0.6.7 also starts it at **low**.
 - For OpenAI, **Refresh Models** can discover newer Astra, Sol, Terra and Luna model IDs and their dated snapshots. Newly discovered generations use the API’s default reasoning settings until their options are known.
 - A translation request contains selected visible text segments, translation instructions and model parameters. A segment can include nearby text outside the viewport. Page URLs, browsing history, input values and site credentials are never added as request fields or headers. Tampermonkey's background requests and Violentmonkey's privileged Firefox requests both omit cookies and block redirects. Model-catalog requests contain no page text. OpenAI, Gemini and xAI requests retain `store: false`. Your chosen provider's billing and retention policies apply. [Tampermonkey request behavior](https://www.tampermonkey.net/documentation.php?q=GM_xmlhttpRequest) · [Firefox privileged request behavior](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Content_scripts#xhr_and_fetch)
-- Press **Alt+Y** to retry failed text in the current view, even with auto-translate on. After an HTTP 429, the current page waits until the provider’s `Retry-After` deadline before retrying that translation endpoint, including across in-page navigation. A missing or invalid header uses a 15-second wait. [HTTP Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
+- Press **Alt+Y** to retry failed text in the current view, even with auto-translate on. After HTTP 429, tabs sharing userscript storage pause new translations for the same provider until its `Retry-After` deadline. The userscript manager stores the deadline with the provider name or custom base URL. A missing or invalid header uses a 15-second wait. Requests already sent may still finish. Authentication, rate limit, server and connection errors have separate messages. [HTTP Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
 - API keys are stored by the userscript manager. The browser prompt keeps key entry out of the page DOM. Translation requires a browser and manager combination that can block redirects. The broad site match supports per-site opt-in, and the broad connection permission is used for custom endpoints.
 
 Local signals cannot identify all unlabeled private or adult content on an enabled page. If a SPA keeps the old text when leaving a protected route, the script skips those existing text nodes until the page replaces them. A reload can also restore translation on the public route. Cross-tab cancellation depends on the userscript manager delivering storage changes. The script also checks the latest locally visible values before sending. Canceling a request cannot recall data the endpoint has already received.
@@ -110,7 +114,11 @@ Firefox에서는 권한이 있는 콘텐츠 스크립트로 요청을 보낼 수
 
 요금은 제공자가 정하며 스크립트의 추가 요금은 없습니다. 요청 한 건에는 선택된 원문 최대 2,800자와 번역 지시문, JSON 형식 정보가 함께 들어갑니다. 탭 메모리 캐시와 선택적으로 사용하는 영구 캐시는 모두 번역할 조각의 순서와 해당 조각이 속한 원문을 확인합니다. API 요청 제한으로 대기하는 동안에도 일치하는 캐시가 있으면 번역문을 표시합니다. OpenAI의 기본 모델은 저가형인 `gpt-6-luna`입니다.
 
+긴 글은 문장 끝을 우선해 최대 460자씩 나눕니다. 같은 요청 안에서 조각 순서와 원문 문맥이 모두 같은 문단은 한 번만 전송합니다. 한국어로 번역할 때는 한글로만 쓰인 문단을, 일본어로 번역할 때는 가나가 포함된 일본어 문단을 로컬에서 판별해 건너뜁니다. 한글과 영어가 섞인 문장이나 한자만 있는 문장처럼 판별하기 어려운 경우와 다른 번역 언어에서는 기존처럼 번역을 요청합니다.
+
 실제로 얼마나 쓰는지는 **화면 번역 설정 → 토큰 사용량**에서 볼 수 있습니다. API가 토큰 사용량을 알려준 번역 응답의 요청 수와 입력·출력 토큰을 셉니다. 번역문을 페이지에 적용하지 못한 응답도 포함합니다. 여러 탭의 사용량을 합산해 최대 40개 모델을 개별 표시하고, 나머지는 **기타 모델**에 합산합니다. 사용량을 기록한 페이지마다 유저스크립트 저장소에 카운터가 생기며, **사용량 초기화**로 한꺼번에 지울 수 있습니다.
+
+**최근 7일**에는 v0.7.1부터 사용 기록이 있는 날을 현지 날짜 기준으로 표시합니다. 일별 캐시 적중률은 화면에 표시한 번역 조각 중 메모리나 영구 캐시에서 불러온 비율입니다. 한 요청에서 새로 번역한 결과를 여러 곳에 표시한 경우는 모두 새 번역으로 셉니다. 표시한 조각이 없는 날은 ‘—’로 나타냅니다. **사용량 초기화**는 일별 통계와 누적 통계를 함께 지웁니다.
 
 ### 전용 규칙이 있는 사이트
 
@@ -137,7 +145,7 @@ Firefox에서는 권한이 있는 콘텐츠 스크립트로 요청을 보낼 수
 - [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra)를 사용하려면 화면 번역 설정에서 **OpenAI → gpt-6.3-astra**를 선택하세요. 이 모델의 초기 추론 강도는 **low**, 응답 속도는 **표준**입니다. Fast를 선택하면 추가 요금이 발생합니다. 추론 강도를 선택할 수 없던 v0.6.6에서 이 모델을 저장했다면 v0.6.7에서도 **low**로 시작합니다.
 - OpenAI의 **모델 목록 새로고침**은 Astra·Sol·Terra·Luna 계열의 새 세대와 날짜가 붙은 스냅샷을 인식합니다. 새 세대의 지원 옵션이 확인될 때까지 API의 기본 추론 설정을 사용합니다.
 - 번역 요청에는 화면에 들어온 텍스트 구간과 번역 지시문, 모델 설정이 포함됩니다. 한 구간에 화면 밖의 인접 텍스트가 포함될 수 있습니다. 페이지 URL, 방문 기록, 입력값, 사이트 인증 정보는 별도 요청 필드나 헤더로 추가하지 않습니다. Tampermonkey의 백그라운드 요청과 Firefox에서 Violentmonkey로 보내는 요청 모두 쿠키를 제외하고 리디렉션을 차단합니다. 모델 목록을 조회할 때는 페이지 텍스트를 포함하지 않습니다. OpenAI, Gemini, xAI 요청은 `store: false`를 유지하며 요금과 데이터 보관 정책은 제공자에 따라 달라집니다. [Tampermonkey 요청 동작](https://www.tampermonkey.net/documentation.php?q=GM_xmlhttpRequest) · [Firefox의 권한 있는 요청](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Content_scripts#xhr_and_fetch)
-- 자동 번역 중에도 **Alt+Y**를 누르면 현재 화면에서 번역에 실패한 부분을 다시 시도합니다. HTTP 429를 받으면 현재 페이지는 제공자가 `Retry-After`에 지정한 시각까지 해당 번역 API에 재요청을 보류합니다. 페이지 안에서 다른 경로로 이동해도 대기 시간이 유지되며, 헤더가 없거나 유효하지 않으면 15초를 기다립니다. [HTTP Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
+- 자동 번역 중에도 **Alt+Y**를 누르면 현재 화면에서 번역에 실패한 부분을 다시 시도합니다. HTTP 429를 받으면 유저스크립트 저장소를 공유하는 탭에서 같은 제공자로 보내는 새 번역 요청을 `Retry-After`에 지정된 시각까지 보류합니다. 유저스크립트 관리자는 대기 종료 시각과 함께 제공자 이름 또는 커스텀 API의 Base URL을 저장합니다. 헤더가 없거나 유효하지 않으면 15초를 기다립니다. 이미 전송한 요청은 완료될 수 있습니다. 인증·권한, 요청 한도, 서버 및 연결 오류를 구분해 안내합니다. [HTTP Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
 - API 키는 유저스크립트 관리자에 저장되며 키 입력은 페이지 바깥의 브라우저 대화상자에서 처리합니다. 리디렉션을 차단할 수 있는 브라우저와 관리자 조합에서 번역 요청을 보냅니다. 넓은 사이트 권한은 사이트별 허용을 지원하며, 외부 호스트 연결 권한은 사용자가 설정한 커스텀 API에 사용합니다.
 
 로컬 URL과 DOM 신호로는 번역을 허용한 페이지에서 별도 표시 없이 나타나는 비공개·성인 콘텐츠를 모두 판별할 수 없습니다. SPA가 보호된 경로를 벗어난 직후 이전 화면의 텍스트를 유지하면 해당 텍스트는 페이지가 교체할 때까지 건너뜁니다. 공개 화면을 새로고침해 번역을 다시 시작할 수도 있습니다. 다른 탭의 변경은 유저스크립트 관리자가 전달하며, 전송 직전에도 현재 탭에서 확인 가능한 최신 값을 검사합니다. 요청을 취소해도 엔드포인트가 이미 받은 데이터는 회수할 수 없습니다.
