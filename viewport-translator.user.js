@@ -5,7 +5,7 @@
 // @name:zh-CN 可见文本翻译器
 // @name:zh-TW 可見文字翻譯器
 // @namespace https://github.com/nobadwordss/viewport-translator
-// @version 0.7.2
+// @version 0.7.3
 // @description Translate visible web text in place with your selected LLM API. Opt in per site. Includes rules for Reddit, 4chan, Bilibili, Linux.do, Phoronix, Arch Linux, ArchWiki and Amazon.co.jp.
 // @description:ko 선택한 LLM API로 화면의 텍스트를 제자리에서 번역합니다. 사이트별로 직접 켜서 사용하며 Reddit, 4chan, Bilibili, Linux.do, Phoronix, Arch Linux, ArchWiki, Amazon.co.jp 전용 규칙을 지원합니다.
 // @description:ja 選択したLLM APIで表示中のテキストをその場で翻訳します。サイトごとに有効化でき、Reddit・4chan・Bilibili・Linux.do・Phoronix・Arch Linux・ArchWiki・Amazon.co.jpの専用ルールにも対応。
@@ -997,7 +997,9 @@
       "#sr-header-area", ".side .titlebox"].map(tag => `${tag}:is(${ADULT_MARKER}),${tag} :is(${ADULT_MARKER})`),
   ].join(",");
   const PRIVATE_PAGE = "meta[name='octolytics-dimension-repository_public'][content='false']";
-  const VISIBLE_SECRET = /\b(?:authorization\s*:\s*)?(?:bearer|basic)\s+[a-z0-9+/_=.-]{16,}|\b(?:api[ _-]*key|access[ _-]*token|client[ _-]*secret|password|passcode)\s*[:=]\s*[^\s]{6,}|\b(?:sk-(?:proj-|ant-)?[a-z0-9_-]{16,}|AIza[a-z0-9_-]{30,}|eyJ[a-z0-9_-]{10,}\.[a-z0-9_-]{10,}\.[a-z0-9_-]{10,})|-----BEGIN [A-Z ]*PRIVATE KEY-----|[?#&](?:access_token|id_token|refresh_token|token|api_key|password|client_secret)=[^\s&#]+/i;
+  const SECRET_LABEL = "(?:api[ _-]*key|access[ _-]*token|client[ _-]*secret|password|passcode)";
+  const SECRET_FIELD = new RegExp(String.raw`^${SECRET_LABEL}\s*[:=]?$`, "i");
+  const VISIBLE_SECRET = new RegExp(String.raw`\b(?:authorization\s*:\s*)?(?:bearer|basic)\s+[a-z0-9+/_=.-]{16,}|\b${SECRET_LABEL}\s*[:=]\s*[^\s]{6,}|\b(?:sk-(?:proj-|ant-)?[a-z0-9_-]{16,}|AIza[a-z0-9_-]{30,}|eyJ[a-z0-9_-]{10,}\.[a-z0-9_-]{10,}\.[a-z0-9_-]{10,})|-----BEGIN [A-Z ]*PRIVATE KEY-----|[?#&](?:access_token|id_token|refresh_token|token|api_key|password|client_secret)=[^\s&#]+`, "i");
   const EXCLUDED = [
     "script", "style", "noscript", "iframe", "svg", "math", "label", "input", "select",
     "textarea", "[contenteditable]:not([contenteditable='false'])", "[translate='no']", ".notranslate",
@@ -1916,6 +1918,7 @@
   let ui = UI_STRINGS[uiLocale];
   let key = readApiKey(settings.provider, settings.customBaseUrl);
   let route = currentRoute();
+  let routePathname = location.pathname;
   let routeProtected = false;
   const previousPageText = new WeakSet();
   let observer;
@@ -2016,7 +2019,7 @@
 
   function documentAllowed() {
     const path = normalizePath(location.pathname);
-    if (!path || !document.body || document.documentElement.matches(ADULT_MARKER) ||
+    if (!path || !document.body || document.designMode === "on" || document.documentElement.matches(ADULT_MARKER) ||
       document.body.matches(ADULT_MARKER) || document.querySelector(`${PRIVATE_PAGE},${PAGE_ADULT_MARKER}`)) return false;
     for (const input of document.querySelectorAll(PRIVATE_INPUT)) {
       if (input.getClientRects().length && !input.closest("[hidden], [aria-hidden='true'], [inert]") &&
@@ -2606,7 +2609,7 @@
     }
     for (const block of edited) invalidateBlock(block);
     if (needsPrune) prune();
-    if (changed && active && !active.partsAllowed()) abortActive();
+    if (changed && active && !active.partsAllowed(edited)) abortActive();
     if (manualIdle && selectedCount !== manualSelection.size) finishManualView();
     else if (changed) schedule();
   }
@@ -2737,7 +2740,11 @@
 
   function refreshPage() {
     const next = currentRoute();
-    if (route !== next) {
+    // Linux.do collapses reply numbers during scrolling, but a path rule can
+    // protect just one reply. Keep its old nodes isolated on the next path.
+    const leftProtectedPath = routeProtected && routePathname !== location.pathname;
+    routePathname = location.pathname;
+    if (route !== next || leftProtectedPath) {
       stopTranslation();
       // Mark identities at navigation, even before opt-in. Waiting for the first
       // translation would also quarantine replacement text from the public view.
@@ -2849,7 +2856,7 @@
   }
 
   function privacyChecks() {
-    return { posts: new WeakMap(), blocks: new WeakMap() };
+    return { posts: new WeakMap(), blocks: new WeakMap(), fields: new WeakMap() };
   }
 
   function excluded(element, checks) {
@@ -2865,28 +2872,73 @@
     return siteAdapter.exclude?.(element, checks) ?? false;
   }
 
-  function sensitiveBlock(block, { blocks }) {
-    if (block.childNodes.length === 1 && block.firstChild.nodeType === Node.TEXT_NODE) return false;
-    if (blocks.has(block)) return blocks.get(block);
-    // Formatting can split a label, a value or even a single token. Check the
-    // original paragraph before viewport selection and batch limits split it.
+  function originalPieces(block) {
     const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
     const pieces = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const state = states.get(node);
       pieces.push(state?.rendered === node.data ? state.original : node.data);
     }
+    return pieces;
+  }
+
+  // One or more names followed by one or more values. Stop at the next
+  // name so unrelated entries in the same list stay public.
+  function definitionGroup(item) {
+    while (item.localName === "dd" && item.previousElementSibling?.localName === "dd") {
+      item = item.previousElementSibling;
+    }
+    while (item.previousElementSibling?.localName === "dt") item = item.previousElementSibling;
+    const entries = [];
+    for (const tag of ["dt", "dd"]) {
+      while (item?.localName === tag) {
+        entries.push(item);
+        item = item.nextElementSibling;
+      }
+    }
+    return entries;
+  }
+
+  function sensitiveFields(element, { fields }) {
+    // Check enclosing rows too, e.g. a definition list inside a password cell.
+    const selector = "tr,[role='row'],dt,dd";
+    for (let field = element.closest(selector); field; field = field.parentElement?.closest(selector)) {
+      if (!fields.has(field)) {
+        const definition = field.matches("dt,dd");
+        const entries = definition ? definitionGroup(field) : Array.from(field.cells ?? field.children);
+        const values = entries.map(entry => originalPieces(entry).join("").trim());
+        // A field boundary can stand in for the colon in "Password: value".
+        const sensitive = VISIBLE_SECRET.test(values.join(" ")) ||
+          values.some((value, i) => i + 1 < values.length && SECRET_FIELD.test(value));
+        if (definition) {
+          for (const entry of entries) fields.set(entry, sensitive);
+        } else fields.set(field, sensitive);
+      }
+      if (fields.get(field)) return true;
+    }
+    return false;
+  }
+
+  function sensitiveBlock(block, { blocks }, checkSingle = false) {
+    // Collection checks single text nodes in textState. A replacement made
+    // while a request is outstanding may not have been collected yet.
+    if (block.childNodes.length === 1 && block.firstChild.nodeType === Node.TEXT_NODE) {
+      return checkSingle && VISIBLE_SECRET.test(block.firstChild.data);
+    }
+    if (blocks.has(block)) return blocks.get(block);
+    // Formatting can split a label, a value or even a single token. Check the
+    // original paragraph before viewport selection and batch limits split it.
+    const pieces = originalPieces(block);
     const sensitive = VISIBLE_SECRET.test(pieces.join("")) ||
       (pieces.length > 1 && VISIBLE_SECRET.test(pieces.join(" ")));
     blocks.set(block, sensitive);
     return sensitive;
   }
 
-  function eligible(node, root, privacyCache) {
-    const parent = node.parentElement;
+  function eligibleElement(parent, root, privacyCache) {
     const match = parent && targetSelector(parent);
-    if (!match || !root.isConnected || parent.closest(match) !== root || excluded(parent, privacyCache)) return false;
-    if (sensitiveBlock(parent.closest(TEXT_BLOCK) ?? root, privacyCache)) return false;
+    if (!match || parent.isContentEditable || !root.isConnected || parent.closest(match) !== root || excluded(parent, privacyCache)) return false;
+    if (sensitiveFields(parent, privacyCache) || sensitiveBlock(parent.closest(TEXT_BLOCK) ?? root, privacyCache)) return false;
     if (siteAdapter.sameContext && !siteAdapter.sameContext(parent, root)) return false;
     const closedDetails = parent.closest("details:not([open])");
     if (closedDetails && !closedDetails.querySelector(":scope > summary")?.contains(parent)) return false;
@@ -2914,7 +2966,7 @@
     const privacyCache = privacyChecks();
     for (const { node, state, part, root, start } of group.refs) {
       if (part.ready === null || part.output !== null || states.get(node) !== state ||
-        node.data !== state.rendered || !eligible(node, root, privacyCache) ||
+        node.data !== state.rendered || !eligibleElement(node.parentElement, root, privacyCache) ||
         !textInView(node, start, start + part.value.length, clipCache)) continue;
       part.output = part.leading + part.ready + part.trailing;
       stats.displayed++;
@@ -2975,7 +3027,7 @@
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         const selected = manualSelection?.get(node);
         if (!snapshot && manualOnly && !selected) continue;
-        if (previousPageText.has(node) || !node.data.trim() || !eligible(node, root, privacyCache)) continue;
+        if (previousPageText.has(node) || !node.data.trim() || !eligibleElement(node.parentElement, root, privacyCache)) continue;
         const block = node.parentElement.closest(TEXT_BLOCK) ?? root;
         const state = textState(node, block);
         if (!state) continue;
@@ -3034,10 +3086,33 @@
     const config = settings;
     const apiKey = key;
     const requestRoute = route;
-    const partsAllowed = () => {
+    // Copies share one response id. Keep its position even if an edit makes
+    // that result obsolete while other paragraphs are still in flight.
+    const copies = new Map();
+    for (const group of groups) {
+      if (!copies.has(group.identity)) copies.set(group.identity, []);
+      copies.get(group.identity).push(group);
+    }
+    const obsolete = new Set();
+    const partsAllowed = edited => {
       const privacyCache = privacyChecks();
-      return groups.every(group => group.refs.every(({ node, root, state }) =>
-        states.get(node) === state && node.data === state.rendered && eligible(node, root, privacyCache)));
+      for (const group of groups) {
+        for (const { node, root, state } of group.refs) {
+          let parent = node.parentElement;
+          if (states.get(node) !== state || node.data !== state.rendered) {
+            // Only the mutation observer can retire an already sent group.
+            // Before dispatch every reference must still match exactly.
+            if (!edited?.has(state.block) && !obsolete.has(group.identity)) return false;
+            obsolete.add(group.identity);
+            // textContent replacement can detach the old node. Keep checking
+            // its live block for privacy changes until this batch finishes.
+            if (!state.block.isConnected || sensitiveBlock(state.block, privacyCache, true)) return false;
+            if (!node.isConnected) parent = state.block;
+          }
+          if (!eligibleElement(parent, root, privacyCache)) return false;
+        }
+      }
+      return obsolete.size < copies.size;
     };
     const permitted = () => {
       if (chatView || route !== requestRoute || !translationAllowed() || !partsAllowed()) return false;
@@ -3048,20 +3123,19 @@
         return false;
       }
     };
-    // Keep every DOM reference in the consent and edit checks. Only collapse
-    // groups with the same full cache identity on the wire.
-    const copies = new Map();
-    for (const group of groups) {
-      if (!copies.has(group.identity)) copies.set(group.identity, []);
-      copies.get(group.identity).push(group);
-    }
     const unique = Array.from(copies.values(), matches => matches[0]);
-    const batch = sendTranslation(config, apiKey, unique, permitted);
+    // A rejected preflight must stay rejected even if the observer later
+    // retires the changed group. Let flush rebuild the remaining selection.
+    let denied = false;
+    const batch = sendTranslation(config, apiKey, unique, () => {
+      denied = !permitted();
+      return !denied;
+    });
     batch.partsAllowed = partsAllowed;
     active = batch;
     clearTimeout(progressTimer);
     progressTimer = setTimeout(updateProgress, 800);
-    const current = () => active === batch && permitted();
+    const current = () => active === batch && !denied && permitted();
     batch.result.then(results => {
       if (!current()) return;
       if (!results.size) notifyError(ui.statusInvalidResponse);
@@ -3069,6 +3143,7 @@
       const savedAt = Date.now();
       const useDisk = canUseDiskCache();
       unique.forEach((group, index) => {
+        if (obsolete.has(group.identity)) return;
         const output = results.get(index);
         const matches = copies.get(group.identity);
         if (!output) {
@@ -3088,7 +3163,9 @@
       if (!current()) return;
       notifyError(apiError(status));
       if (!transient && status !== "response") blocked = true;
-      groups.forEach(group => group.refs.forEach(({ part }) => { part.failures += 1; }));
+      for (const group of groups) {
+        if (!obsolete.has(group.identity)) group.refs.forEach(({ part }) => { part.failures += 1; });
+      }
     }).finally(() => {
       if (active !== batch) return;
       clearTimeout(progressTimer);
@@ -3344,7 +3421,7 @@
     close.className = "close";
     close.setAttribute("aria-label", ui.cancel);
     close.append(uiIcon("M6 6l12 12M18 6L6 18"));
-    header.append(mark, title, uiElement("span", "version", "v" + (GM_info.script?.version ?? "0.7.2")), close);
+    header.append(mark, title, uiElement("span", "version", "v" + (GM_info.script?.version ?? "0.7.3")), close);
     panel.append(header);
     shadow.append(style, panel);
     return { panel, show(onClose) {
@@ -4164,7 +4241,7 @@
 
   function isEditableTarget(target) {
     if (!target || target.nodeType !== Node.ELEMENT_NODE) return false;
-    return Boolean(target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])"));
+    return target.isContentEditable || Boolean(target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])"));
   }
 
   window.addEventListener("keydown", event => {

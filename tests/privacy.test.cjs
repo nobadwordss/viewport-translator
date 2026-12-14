@@ -216,6 +216,18 @@ async function browserTests() {
     return root.querySelector("#usage");
   }
 
+  async function selectedParts(tab, mode) {
+    if (mode === "ChatGPT") {
+      const root = openSettings(tab, /^Translate with ChatGPT/);
+      const preview = root.querySelector("textarea");
+      assert(!tab.requests.length, "Preview started a network request");
+      return preview ? JSON.parse(preview.value.split("\n").at(-1)).flatMap(group => group.parts) : [];
+    }
+    if (mode === "manual") tab.menu(/^Translate Current View Once/);
+    await waitRequest(tab);
+    return inputGroups(tab.requests[0]).flatMap(group => group.parts);
+  }
+
   // Freeze only the fixture window after its first request. The test runner keeps real time.
   function freezeTime(win) {
     let now = Math.floor(Date.now() / 1000) * 1000;
@@ -1381,6 +1393,124 @@ async function browserTests() {
         await until(() => tab.requests[0].aborted, "A newly sensitive paragraph kept its active request");
       }
     }],
+    ...["automatic", "manual", "ChatGPT"].flatMap(mode => [
+      [mode + " isolates credential rows and definition groups", async () => {
+        const tab = await open({ shared: storage([defaultKey, ["site-policy:example.test", site(mode === "automatic")]]),
+          html: "<style>p,dl,dd{margin:0}body{font:12px/14px sans-serif}</style>" +
+            "<table><tr><th>Password:</th><td><p>TableExampleOnly</p></td></tr>" +
+            "<tr><td>Access <b>token</b></td><td>OtherExampleOnly</td></tr>" +
+            "<tr><th>Passcode</th><td><dl><dt>Code</dt><dd>NestedExampleOnly</dd></dl></td></tr>" +
+            "<tr><th>Password policy</th><td>Public guidelines</td></tr></table>" +
+            "<div role=row><span role=rowheader>API key</span><span role=cell>RowExampleOnly</span></div>" +
+            "<dl><dt>API <em>key</em>:</dt><dd>FirstExampleOnly</dd><dd><p>SecondExampleOnly</p></dd>" +
+            "<dt>Public term</dt><dd>Readable definition</dd>" +
+            "<div><dt>Client secret</dt><dt>Alias</dt><dd>ThirdExampleOnly</dd></div></dl>" +
+            "<p>Public story</p>" });
+        const parts = await selectedParts(tab, mode);
+        assert(parts.slice().sort().join("|") ===
+          ["Password policy", "Public guidelines", "Public term", "Readable definition", "Public story"].sort().join("|"),
+          "Wrong structured text selection: " + parts.join("|"));
+      }],
+      [mode + " excludes a document being edited", async () => {
+        const tab = await open({ shared: storage([defaultKey, ["site-policy:example.test", site(mode === "automatic")]]),
+          html: "<p>Draft in progress</p>", setup(doc) { doc.designMode = "on"; } });
+        if (mode === "manual") tab.menu(/^Translate Current View Once/);
+        if (mode === "ChatGPT") assert(!(await selectedParts(tab, mode)).length, "Draft appeared in preview");
+        await noSend(tab, "Document editor sent draft text");
+        assert(!tab.watches.size, "Document editor started translation tracking");
+        tab.doc.querySelector("p").textContent = "Published article";
+        tab.doc.designMode = "off";
+        const parts = await selectedParts(tab, mode);
+        assert(parts.join("|") === "Published article", "Published content did not resume safely");
+      }],
+      [mode + " isolates blocked Linux.do replies within one topic", async () => {
+        const blocked = "/t/fixture/123/4";
+        const tab = await open({ host: "linux.do", path: blocked,
+          shared: storage([defaultKey, ["site-policy:linux.do", site(mode === "automatic", [], [blocked])]]),
+          html: "<div class=topic-post><p class=cooked>Retained blocked reply</p></div>",
+          setup(doc) { doc.body.className = "archetype-regular"; } });
+        assert(!tab.watches.size, "Blocked reply started observation");
+        tab.navigate("/t/fixture/123/5");
+        tab.doc.body.insertAdjacentHTML("beforeend", "<div class=topic-post><p class=cooked>Public reply</p></div>");
+        const parts = await selectedParts(tab, mode);
+        assert(parts.join("|") === "Public reply", "Wrong Linux.do selection: " + parts.join("|"));
+        if (mode !== "ChatGPT") {
+          tab.navigate("/t/fixture/123/6");
+          assert(!tab.requests[0].aborted, "Ordinary scrolling cancelled a public request");
+          tab.navigate(blocked);
+          assert(tab.requests[0].aborted, "Entering a blocked reply kept the request active");
+        }
+      }],
+    ]),
+    ["the last permission check rejects a mixed batch if any part changes before sending", async () => {
+      for (const change of ["label", "editor", "edit", "block"]) {
+        let changed = false;
+        const shared = storage();
+        const tab = await open({
+          shared, html: "<p>Stable article</p><table><tr><th hidden>Title</th><td>ExampleOnly</td></tr></table>",
+          setup(doc) {
+            // Change the page during request serialization, after collection but
+            // before the transport's permit check or any mutation callbacks.
+            const json = doc.defaultView.JSON;
+            const stringify = json.stringify;
+            json.stringify = (value, ...args) => {
+              const result = stringify(value, ...args);
+              if (!changed && value?.input?.includes("ExampleOnly")) {
+                changed = true;
+                if (change === "label") doc.querySelector("th").textContent = "Password:";
+                if (change === "editor") doc.designMode = "on";
+                if (change === "edit") doc.querySelector("td").firstChild.data = "New article";
+                if (change === "block") shared.write("site-block:example.test", true, { notifyTabs: false });
+              }
+              return result;
+            };
+          },
+        });
+        tab.menu(/^Translate Current View Once/);
+        await until(() => changed, "Request did not reach serialization");
+        if (change === "editor" || change === "block") {
+          await noSend(tab, "A late " + change + " change was ignored");
+        } else {
+          await waitRequest(tab);
+          assert(tab.requests.length === 1 && inputGroups(tab.requests[0]).flatMap(g => g.parts).join("|") === "Stable article",
+            "A late " + change + " change escaped the final check");
+        }
+      }
+    }],
+    ["ChatGPT copy and apply recheck hidden field labels and document editing", async () => {
+      for (const change of ["label", "editor"]) {
+        const tab = await open({ html: "<dl><dt hidden>Title</dt><dd>ExampleOnly</dd></dl>" });
+        const root = openSettings(tab, /^Translate with ChatGPT/);
+        assert(root.querySelector("textarea").value.includes("ExampleOnly"), "Missing initial selection");
+        let copied = false;
+        let asked = false;
+        Object.defineProperty(tab.win.navigator, "clipboard", { value: { writeText() { copied = true; } } });
+        tab.win.prompt = () => { asked = true; };
+        if (change === "label") tab.doc.querySelector("dt").textContent = "API key:";
+        else tab.doc.designMode = "on";
+        press(root.querySelector(".handoff button"));
+        press(root.querySelector("button.primary"));
+        assert(!copied && !asked && !tab.requests.length && root.textContent.includes("changed"),
+          "A stale preview allowed copy or apply after " + change);
+      }
+    }],
+    ["document editing cancels active work and restores only untouched translations", async () => {
+      const tab = await open({ shared: storage([defaultKey, ["site-policy:example.test", site(true)]]),
+        html: "<p>Public article</p><p>Other article</p>" });
+      await waitRequest(tab);
+      complete(tab.requests[0]);
+      const [first, second] = tab.doc.querySelectorAll("p");
+      await until(() => second.textContent === "Translated text", "Initial translation missing");
+      tab.doc.body.insertAdjacentHTML("beforeend", "<p>Pending article</p>");
+      await until(() => tab.requests.length === 2, "Missing pending translation");
+      tab.doc.designMode = "on";
+      second.firstChild.data = "Unpublished draft";
+      await until(() => tab.requests[1].aborted, "Document editing did not cancel the request");
+      assert(first.textContent === "Public article" && second.textContent === "Unpublished draft" && !tab.watches.size,
+        "Document editing kept a translation or overwrote an edit");
+      await sleep(250);
+      assert(tab.requests.length === 2, "A draft was sent while editing");
+    }],
     ["request data, input exclusions, and provider flags", async () => {
       const tab = await open({
         shared: storage([defaultKey, ["enabled-sites", ["example.test"]]]),
@@ -1743,6 +1873,76 @@ async function browserTests() {
       await until(() => tab.requests.length === 2, "Tab cache ignored changed source context");
       assert(inputGroups(tab.requests[1])[0].parts.join("|") === original.join("|"),
         "The visible prefix changed or offscreen context was transmitted");
+    }],
+    ["a changing paragraph does not resend unrelated in-flight text", async () => {
+      const shared = storage([defaultKey, ["enabled-sites", ["example.test"]],
+        ["translation-cache-policy", { persistent: true, generation }]]);
+      const tab = await open({ shared, html: "<p><em>Live</em> update zero</p><p>Stable article</p>" });
+      const [live, stable] = tab.doc.querySelectorAll("p");
+      await waitRequest(tab);
+      const sent = call => inputGroups(call).flatMap(group => group.parts).join("|");
+      assert(sent(tab.requests[0]) === "Live|update zero|Stable article", "Missing initial batch");
+      for (let i = 1; i <= 4; i++) {
+        live.lastChild.data = " update " + i;
+        await sleep(250);
+      }
+      const stableCount = tab.requests.filter(call => sent(call).includes("Stable article")).length;
+      const aborts = tab.requests.filter(call => call.aborted).length;
+      assert(tab.requests.length === 1 && stableCount === 1 && !aborts,
+        `Before reply: ${tab.requests.length} requests, ${stableCount} stable copies, ${aborts} aborts`);
+      complete(tab.requests[0], text => text === "Stable article" ? "Stable translation" : "Obsolete");
+      await until(() => tab.requests.length === 2, "Latest paragraph was not requested");
+      assert(stable.textContent === "Stable translation" && live.textContent === "Live update 4" &&
+        sent(tab.requests[1]) === "Live|update 4", "Lost a stable result or retried the wrong context");
+      assert(diskKeys(shared.values).length === 1, "Obsolete context was persisted");
+      complete(tab.requests[1], text => text === "Live" ? "Current" : "translation");
+      await until(() => live.textContent === "Current translation", "Latest translation missing");
+      await sleep(300);
+      assert(tab.requests.length === 2 && diskKeys(shared.values).length === 2, "Unexpected extra request or cache entry");
+      live.lastChild.data = " update zero";
+      await until(() => tab.requests.length === 3, "Obsolete response was reused from memory");
+      assert(sent(tab.requests[2]) === "Live|update zero", "Stable article was sent again on a later edit");
+    }],
+    ["manual in-flight text replacement keeps only the unchanged selection", async () => {
+      const tab = await open({ html: "<p>Stable article</p><p>Initial title</p>" });
+      tab.menu(/^Translate Current View Once/);
+      await waitRequest(tab);
+      const [stable, title] = tab.doc.querySelectorAll("p");
+      title.textContent = "Revised title";
+      await sleep(250);
+      assert(!tab.requests[0].aborted && tab.requests.length === 1, "Manual edit retried an unrelated paragraph");
+      complete(tab.requests[0]);
+      await until(() => stable.textContent === "Translated text", "Unchanged manual result was discarded");
+      await sleep(300);
+      assert(title.textContent === "Revised title" && tab.requests.length === 1, "Edited text inherited manual consent");
+      tab.menu(/^Translate Current View Once/);
+      await until(() => tab.requests.length === 2, "Manual retry skipped the revised title");
+      assert(inputGroups(tab.requests[1]).flatMap(g => g.parts).join("|") === "Revised title", "Manual retry scope changed");
+    }],
+    ["mixed in-flight requests still abort on privacy changes and explicit cancellation", async () => {
+      for (const reason of ["credential", "field", "editor", "block", "original"]) {
+        const shared = storage([defaultKey, ["site-policy:example.test", site(true)],
+          ["translation-cache-policy", { persistent: true, generation }]]);
+        const tab = await open({ shared, html: "<p>Stable article</p><table><tr><th hidden>Title</th><td>Initial title</td></tr></table>" });
+        await waitRequest(tab);
+        const title = tab.doc.querySelector("td");
+        title.firstChild.data = "Ordinary revision";
+        await sleep(0);
+        assert(!tab.requests[0].aborted, "An ordinary edit preempted the privacy check");
+        if (reason === "credential") title.firstChild.data = "Password: ExampleOnly";
+        if (reason === "field") tab.doc.querySelector("th").textContent = "Password:";
+        if (reason === "editor") title.contentEditable = "true";
+        if (reason === "block") shared.write("site-block:example.test", true);
+        if (reason === "original") tab.menu(/^Show Original Text/);
+        await until(() => tab.requests[0].aborted, "Mixed request was not cancelled for " + reason);
+        complete(tab.requests[0]);
+        await sleep(300);
+        assert(!diskKeys(shared.values).length && tab.doc.querySelector("p").textContent === "Stable article",
+          "Cancelled result escaped into the cache or page");
+        const retry = tab.requests.slice(1).flatMap(call => inputGroups(call).flatMap(group => group.parts));
+        assert(retry.every(text => text === "Stable article") &&
+          (!["block", "original"].includes(reason) || !retry.length), "Unsafe retry after " + reason);
+      }
     }],
     ["an in-flight edit stores only the updated sentence under its own key", async () => {
       const shared = storage([defaultKey, ["enabled-sites", ["example.test"]],
